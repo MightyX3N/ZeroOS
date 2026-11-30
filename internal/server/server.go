@@ -184,6 +184,8 @@ func (s *Server) Handler() http.Handler {
 
 	// desktop
 	mux.HandleFunc("GET /api/desktop", s.signedIn(s.desktop))
+	mux.HandleFunc("GET /api/appstats", s.signedIn(s.appStats))
+	mux.HandleFunc("POST /api/system/power", s.need("system.manage", s.systemPower))
 	mux.HandleFunc("GET /api/system", s.need("system.view", s.system))
 	mux.HandleFunc("PUT /api/system/lan", s.need("system.manage", s.systemLAN))
 	mux.HandleFunc("GET /api/activity", s.signedIn(s.activity))
@@ -209,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/apps/{id}/logs", s.needApp("app.settings", s.appLogs))
 	mux.HandleFunc("PUT /api/apps/{id}/folders", s.needApp("app.settings", s.appFolder))
 	mux.HandleFunc("PUT /api/apps/{id}/gpu", s.needApp("app.settings", s.appGPU))
+	mux.HandleFunc("PUT /api/apps/{id}/lan", s.needApp("app.settings", s.appLAN))
 	mux.HandleFunc("PUT /api/apps/{id}/share", s.needApp("app.share", s.appShare))
 	mux.HandleFunc("POST /api/apps/{id}/update", s.needApp("app.update", s.appUpdate))
 	mux.HandleFunc("POST /api/apps/{id}/check", s.needApp("app.update", s.appCheck))
@@ -277,6 +280,9 @@ func (s *Server) Handler() http.Handler {
 		if r.URL.Path != "/" {
 			if _, err := fs.Stat(s.Web, strings.TrimPrefix(r.URL.Path, "/")); err == nil {
 				w.Header().Set("Cache-Control", "no-cache")
+				if strings.HasPrefix(r.URL.Path, "/fonts/") {
+					w.Header().Set("Cache-Control", "max-age=604800") // fonts never change under the same name
+				}
 				static.ServeHTTP(w, r)
 				return
 			}

@@ -111,8 +111,22 @@ func (s *sysStats) snapshot(dataDir string) map[string]any {
 		"cpu": cpu, "cpuModel": model, "cores": runtime.NumCPU(),
 		"memTotal": mt, "memUsed": mt - ma, "ssd": ssd,
 		"uptime": uptime(), "hostname": hostname(), "version": core.Version,
-		"gpu": dirExists("/dev/dri"),
+		"gpu": dirExists("/dev/dri"), "os": osName(),
 	}
+}
+
+// osName is the system's own name for itself, like "Debian GNU/Linux 13 (trixie)".
+func osName() string {
+	b, err := os.ReadFile("/etc/os-release")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, found := strings.CutPrefix(line, "PRETTY_NAME="); found {
+			return strings.Trim(v, `"'`)
+		}
+	}
+	return ""
 }
 
 // --- local socket for the command-line tool --------------------------------

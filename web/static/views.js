@@ -1,4 +1,4 @@
-// ZeroOS desktop UI: Store, app settings, Settings, NAS and playit flows, folder picker.
+// ZeroOS web UI: the pages (Home, Apps, Store, an app, settings), NAS and playit flows, folder picker.
 'use strict';
 
 // --- adding a NAS share (used in setup and in Settings › Space) ----------------------
@@ -122,7 +122,7 @@ function pickFolder(title, hint) {
           const roots = await GET('/api/folders/roots');
           list.innerHTML = '';
           for (const r of roots) { const b = el(`<button class="frow" ${r.connected ? '' : 'disabled'}>${SVG.folder}<span class="grow"><strong>${esc(r.label)}</strong></span>${r.connected ? '' : '<span class="badge warn">Not connected</span>'}</button>`); b.onclick = () => { root = r; path = []; draw(); }; list.append(b); }
-          if (roots.length === 1) list.append(el(`<p class="muted" style="padding:.8em 1em">No NAS share added yet. Add one under Settings › Space to keep big files on your NAS.</p>`));
+          if (roots.length === 1) list.append(el(`<p class="muted" style="padding:.8em 1em">No NAS share added yet. Add one under Storage to keep big files on your NAS.</p>`));
           return;
         }
         const items = await GET(`/api/folders?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent('/' + path.join('/'))}`);
@@ -137,68 +137,177 @@ function pickFolder(title, hint) {
   });
 }
 
+
+// --- page pieces ------------------------------------------------------------------------------
+const pageHead = (title, sub, actions = '') => `<div class="head"><div class="t"><h1 class="dup">${title}</h1>${sub ? `<p class="muted" style="font-size:1em">${sub}</p>` : ''}</div>${actions}</div>`;
+const crumb = (href, label, here) => `<p class="crumb"><a href="${href}">${esc(label)}</a> › ${esc(here)}</p>`;
+const lrow = (title, sub, right = '', attrs = '') => `<div class="lrow" ${attrs}><div class="lbl"><p>${title}</p>${sub ? `<p>${sub}</p>` : ''}</div>${right}</div>`;
+const sw = (attrs, on, label, disabled) => `<input type="checkbox" class="switch" ${attrs} ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''} aria-label="${esc(label)}">`;
+const SEARCH_SVG = '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+const DRIVE_SVG = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3A414C" stroke-width="2" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 11h.01M10 11h.01"/></svg>';
+const NAS_SVG = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3A414C" stroke-width="2" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h3"/></svg>';
+const greyIcon = (svg) => `<span class="ic" style="--c:#ECEDEA;--s:2.9em">${svg}</span>`;
+
+const STATE_TEXT = { running: 'Running', starting: 'Starting up…', stopped: 'Stopped', waiting: 'Waiting for your NAS', crashed: 'Stopped unexpectedly', failed: "Didn't install", installing: 'Installing…', removing: 'Removing…', updating: 'Updating…', backup: 'Busy with a backup…' };
+const stateDot = (s) => `<span class="dot ${s === 'waiting' || ['installing', 'updating', 'backup', 'starting', 'removing'].includes(s) ? 'warn' : s === 'crashed' || s === 'failed' ? 'bad' : s === 'stopped' ? 'off' : ''}"></span>`;
+function appStatus(a) {
+  const bits = [STATE_TEXT[a.state] || a.state];
+  if (a.state === 'running' && a.shared) bits.push('shared online');
+  if (a.update) bits.push('update ready');
+  return bits.join(' · ');
+}
+function useText(u) { return u ? `CPU ${Math.round(u.cpu)}% · ${fmtBytes(u.mem)}` : ''; }
+const attentionAction = (a) => a.appId ? ['Look at it', () => openAppSettings(a.appId)] : a.backups ? ['Check backups', () => go('#/backups')] : ['Check storage', () => go('#/storage')];
+function attentionCards(list) {
+  return list.map((a, i) => `<section class="card warn" style="flex-direction:row;align-items:center;flex-wrap:wrap;gap:1em">${a.appId ? icon(a.storeId, a.name) : greyIcon(NAS_SVG)}<p style="flex:1;min-width:14em;line-height:1.5">${esc(a.text)}</p><button class="btn pri" data-att="${i}">${attentionAction(a)[0]}</button></section>`).join('');
+}
+function wireAttention(root, list) { $$('[data-att]', root).forEach((b) => b.onclick = () => attentionAction(list[+b.dataset.att])[1]()); }
+
+// --- Home ------------------------------------------------------------------------------------------
+function homePage(w) {
+  setTitle(w, 'Home');
+  w.watch = () => [appsSig, () => JSON.stringify(S.attention), '/api/storage'].concat(can('backups.manage') ? ['/api/backups'] : []);
+  w.redrawQuiet = () => homeDraw(w);
+  homeDraw(w).then(() => liveKick(w));
+}
+async function homeDraw(w) {
+  const [store, bk] = await Promise.all([GET('/api/storage').catch(() => null), can('backups.manage') ? GET('/api/backups').catch(() => null) : null]);
+  if (WINS.get(w.key) !== w) return;
+  const running = S.apps.filter((a) => a.state === 'running').length, n = S.attention.length;
+  const sub = `${esc(S.hostname)} · ${S.apps.length ? `${running} ${running === 1 ? 'app' : 'apps'} running` : 'no apps yet'}${n ? ` · ${n} ${n === 1 ? 'thing needs' : 'things need'} you` : ''}`;
+  const s = S.system;
+  const nas = store ? store.shares.filter((x) => x.connected && x.usage) : [];
+  const nasUsed = nas.reduce((t, x) => t + x.usage.used, 0), nasTotal = nas.reduce((t, x) => t + x.usage.total, 0);
+  const bar = (label, p) => `<span class="muted">${label}</span><div class="meter"><span style="width:${p}%"></span></div><span>${p}%</span>`;
+  const shared = S.apps.filter((a) => a.shared);
+  let backText = '';
+  if (bk) {
+    const p = bk.plan;
+    if (!p.set) backText = 'Backups aren\'t set up yet. Choose a folder on your NAS for them.';
+    else if (!bk.apps.length) backText = 'Kept in ' + esc(p.label) + '. No apps to back up yet.';
+    else { const missing = bk.apps.filter((x) => !x.count).length; const newest = Math.max(0, ...bk.apps.map((x) => x.last || 0));
+      backText = missing ? `${missing} of ${bk.apps.length} apps have no backup yet.` : `All ${bk.apps.length} apps are backed up${newest ? ', newest ' + esc(fmtTime(newest)) : ''}.`; }
+  }
+  w.body.innerHTML = `
+    <div class="head"><div class="t"><h1>Hi, ${esc(S.user.username)}</h1><p class="muted" style="font-size:1em">${sub}</p></div>
+      <label class="search" style="width:min(22em,100%)"><span class="vh">Search apps, settings and the Store</span>${SEARCH_SVG}<input type="search" data-q placeholder="Search apps, settings, store"></label></div>
+    ${attentionCards(S.attention)}
+    <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(20em,100%),1fr))">
+      <section class="card" style="grid-column:1/-1">
+        <div class="between"><h2>Your apps</h2>${can('apps.install') ? '<a class="link" href="#/store">Get more</a>' : ''}</div>
+        ${S.apps.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(15em,100%),1fr));gap:.7em">${S.apps.map((a) => `<a class="apptile" href="#/apps/${encodeURIComponent(a.id)}" data-app="${esc(a.id)}">${icon(a.storeId, a.name)}<span class="grow"><strong style="display:block">${esc(a.name)}</strong><span class="st">${stateDot(a.state)}${esc(appStatus(a))}</span></span></a>`).join('')}</div>`
+          : `<div class="empty"><p class="muted">Your apps show up here.${can('apps.install') ? ' Get your first one from the Store.' : ''}</p>${can('apps.install') ? '<a class="btn pri" href="#/store">Open the Store</a>' : ''}</div>`}
+      </section>
+      ${s ? `<section class="card"><h2>This mini PC</h2><div class="stats">${bar('CPU', Math.round(s.cpu))}${bar('Memory', pct(s.memUsed, s.memTotal))}${bar('SSD', pct(s.ssd.used, s.ssd.total))}${nasTotal ? bar('NAS', pct(nasUsed, nasTotal)) : ''}</div></section>` : ''}
+      <section class="card"><div class="between"><h2>Shared online</h2><a class="link" href="#/sharing">Manage</a></div><p class="muted">${S.sharedCount ? `${shared.length ? esc(shared.map((a) => a.name).join(', ')) + (S.sharedCount > shared.length ? ' and ' + (S.sharedCount - shared.length) + ' more' : '') + (S.sharedCount === 1 ? ' is' : ' are') : S.sharedCount + (S.sharedCount === 1 ? ' thing is' : ' things are')} reachable from outside your home through playit.` : 'Nothing is reachable from outside your home.'}</p></section>
+      ${bk ? `<section class="card"><div class="between"><h2>Backups</h2><a class="link" href="#/backups">Open</a></div><p class="muted">${backText}</p></section>` : ''}
+    </div>`;
+  wireAttention(w.body, S.attention);
+  const q = $('[data-q]', w.body);
+  q.onfocus = () => { q.blur(); openPalette(); };
+  $$('[data-app]', w.body).forEach((t) => t.addEventListener('contextmenu', (e) => { e.preventDefault(); appMenu(t.dataset.app, e.clientX, e.clientY); }));
+}
+
+// --- Apps ------------------------------------------------------------------------------------------
+function appsPage(w) {
+  setTitle(w, 'Apps');
+  w.filter = w.filter || 'all';
+  w.watch = () => [appsSig, { url: '/api/appstats', pick: (u) => Object.keys(u) }];
+  w.redrawQuiet = () => appsDraw(w);
+  w.tickFn = () => appsUsage(w);
+  appsDraw(w).then(() => liveKick(w));
+}
+async function appsUsage(w) {
+  let u; try { u = await GET('/api/appstats'); } catch (e) { return; }
+  if (WINS.get(w.key) !== w) return;
+  $$('[data-use]', w.body).forEach((x) => { x.textContent = useText(u[x.dataset.use]); });
+}
+async function appsDraw(w) {
+  const running = S.apps.filter((a) => a.state === 'running').length;
+  const filters = [['all', 'All', () => true], ['running', 'Running', (a) => a.state === 'running'], ['bad', 'Needs you', (a) => BAD.includes(a.state) || a.update], ['shared', 'Shared online', (a) => a.shared]];
+  const pick = filters.find((f) => f[0] === w.filter) || filters[0];
+  const list = S.apps.filter(pick[2]);
+  const action = (a) => {
+    if (a.state === 'waiting') return '<a class="btn" href="#/storage">Check storage</a>';
+    if (a.update && a.perms.includes('app.update')) return `<button class="btn" data-upd="${esc(a.id)}">Update</button>`;
+    if (!a.noGui && a.perms.includes('app.open') && a.state === 'running') return `<button class="btn" data-open="${esc(a.id)}">Open</button>`;
+    return `<a class="btn" href="#/apps/${encodeURIComponent(a.id)}">Settings</a>`;
+  };
+  w.body.innerHTML = pageHead('Apps', S.apps.length ? `${S.apps.length} ${S.apps.length === 1 ? 'app' : 'apps'} · ${running} running` : 'No apps yet',
+    `${can('apps.custom') ? '<button class="btn" data-own>Add your own (compose file)</button>' : ''}${can('apps.install') ? '<a class="btn pri" href="#/store">Get more</a>' : ''}`) + `
+    <section class="group" aria-label="Installed apps">
+      <div class="gh"><div class="chips" role="group" aria-label="Show">${filters.map((f) => `<button class="chip ${f === pick ? 'on' : ''}" data-f="${f[0]}" aria-pressed="${f === pick}">${f[1]}</button>`).join('')}</div></div>
+      ${list.map((a) => `<div class="lrow" data-row="${esc(a.id)}">${icon(a.storeId, a.name)}<div class="lbl"><a href="#/apps/${encodeURIComponent(a.id)}" style="color:inherit;text-decoration:none;font-weight:600;font-size:1.02em">${esc(a.name)}</a><p class="sub" style="display:flex;align-items:center;gap:.45em">${stateDot(a.state)}${esc(appStatus(a))}${a.problem && BAD.includes(a.state) ? ' · ' + esc(a.problem) : ''}</p></div><span class="muted" style="min-width:10em" data-use="${esc(a.id)}"></span>${action(a)}</div>`).join('') || `<div class="lrow"><p class="muted">${S.apps.length ? 'No apps here.' : 'Nothing installed yet.'}</p></div>`}
+    </section>`;
+  $$('[data-f]', w.body).forEach((b) => b.onclick = () => { w.filter = b.dataset.f; appsDraw(w); });
+  $$('[data-open]', w.body).forEach((b) => b.onclick = () => openApp(b.dataset.open));
+  $$('[data-upd]', w.body).forEach((b) => b.onclick = () => updateApp(b.dataset.upd));
+  $$('[data-row]', w.body).forEach((r) => r.addEventListener('contextmenu', (e) => { e.preventDefault(); appMenu(r.dataset.row, e.clientX, e.clientY); }));
+  const own = $('[data-own]', w.body); if (own) own.onclick = () => customWizard();
+  appsUsage(w);
+}
+
 // --- Store ---------------------------------------------------------------------------------
 const catName = (c) => ({ ai: 'AI', iot: 'Smart home' }[c] || c.charAt(0).toUpperCase() + c.slice(1));
-function openStore(showApp) {
-  const win = openWin({ key: 'store', title: 'Store', iconHTML: sysIcon(SVG.store, '#111827'), w: 1060, h: 700, render(body, w) {
-    body.innerHTML = `<nav class="side" aria-label="Categories"></nav><div class="pane"></div>`;
-    w.state = { q: '', cat: '', verified: false, installedOnly: false };
-    w.seq = 0; // seq: a slow answer never draws over a newer page
-    w.list = () => { w.page = null; const r = storeList(w, ++w.seq); liveKick(w); return r; };
-    w.show = (id) => { clearTimeout(w.qt); w.page = id; const r = storeApp(w, id, ++w.seq); liveKick(w); return r; };
-    const st = () => w.state;
-    w.watch = () => w.page ? ['/api/store/' + encodeURIComponent(w.page), appsSig] : [`/api/store?q=${encodeURIComponent(st().q)}&cat=${encodeURIComponent(st().cat)}${st().verified ? '&verified=1' : ''}`];
-    w.redrawQuiet = () => w.page ? storeApp(w, w.page, ++w.seq) : storeList(w, ++w.seq);
-    w.list();
-  } });
-  if (typeof showApp === 'string') win.show(showApp);
+const STORE = { q: '', cat: '', verified: false, installedOnly: false }; // kept while you look at an app and come back
+const sourceTag = (a) => a.verified ? '<span class="badge ok">Verified</span>' : a.catalog === 'casaos' ? '<span class="badge mute">CasaOS</span>' : '<span class="badge mute">Community</span>';
+function storePage(w, sid) {
+  setTitle(w, 'Store');
+  w.seq = 0;
+  w.list = () => { w.page = null; const r = storeList(w, ++w.seq); liveKick(w); return r; };
+  w.show = (id) => { clearTimeout(w.qt); w.page = id; const r = storeApp(w, id, ++w.seq); liveKick(w); return r; };
+  w.watch = () => w.page ? ['/api/store/' + encodeURIComponent(w.page), appsSig] : [`/api/store?q=${encodeURIComponent(STORE.q)}&cat=${encodeURIComponent(STORE.cat)}${STORE.verified ? '&verified=1' : ''}`, appsSig];
+  w.redrawQuiet = () => w.page ? storeApp(w, w.page, ++w.seq) : storeList(w, ++w.seq);
+  if (sid) w.show(sid); else w.list();
 }
 async function storeList(w, seq) {
-  const pane = $('.pane', w.body), side = $('.side', w.body), st = w.state;
-  let r; try { r = await GET(`/api/store?q=${encodeURIComponent(st.q)}&cat=${encodeURIComponent(st.cat)}${st.verified ? '&verified=1' : ''}`); } catch (e) { if (seq === w.seq) pane.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+  const st = STORE;
+  let r; try { r = await GET(`/api/store?q=${encodeURIComponent(st.q)}&cat=${encodeURIComponent(st.cat)}${st.verified ? '&verified=1' : ''}`); } catch (e) { if (seq === w.seq) w.body.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
   if (seq !== w.seq) return;
-  side.innerHTML = `<button data-c="" class="${!st.cat && !st.installedOnly ? 'on' : ''}">All apps</button>${r.categories.map((c) => `<button data-c="${esc(c)}" class="${st.cat === c ? 'on' : ''}">${esc(catName(c))}</button>`).join('')}<hr><button data-inst class="${st.installedOnly ? 'on' : ''}">Installed</button>${can('apps.custom') ? '<button data-own>Add your own app</button>' : ''}`;
-  $$('[data-c]', side).forEach((b) => b.onclick = () => { st.cat = b.dataset.c; st.installedOnly = false; w.list(); });
-  $('[data-inst]', side).onclick = () => { st.installedOnly = true; st.cat = ''; w.list(); };
-  const own = $('[data-own]', side); if (own) own.onclick = () => customWizard();
-  const apps = st.installedOnly ? r.apps.filter((a) => a.installed) : r.apps;
-  if (!$('[data-q]', pane)) {
-    pane.innerHTML = `<div class="row"><div class="grow" style="position:relative;flex:1 1 18em"><input type="search" data-q data-keep placeholder="Search, for example photos, passwords or Minecraft" aria-label="Search the store" style="padding-left:2.4em"><span style="position:absolute;left:.8em;top:.85em;color:var(--mute)">${SVG.search}</span></div>
-      <label class="check"><input type="checkbox" data-v data-keep>Verified only</label></div><p class="muted" data-info></p><div class="cards" data-cards></div>`;
-    $('[data-q]', pane).value = st.q; $('[data-v]', pane).checked = !!st.verified;   // coming back from an app: show what the list is filtered by
-    $('[data-q]', pane).oninput = (e) => { clearTimeout(w.qt); w.qt = setTimeout(() => { st.q = e.target.value; w.list(); }, 200); };
-    $('[data-v]', pane).onchange = (e) => { st.verified = e.target.checked; w.list(); };
+  if (!$('[data-q]', w.body)) {
+    w.body.innerHTML = pageHead('Store', '', can('apps.custom') ? '<button class="btn" data-own>Add your own (compose file)</button>' : '') + `
+      <label class="search"><span class="vh">Search the store</span>${SEARCH_SVG}<input type="search" data-q data-keep placeholder="Search, for example photos, passwords or Minecraft" style="min-height:3.3em;font-size:1.05rem"></label>
+      <div class="chips" role="group" aria-label="Filter" data-chips></div><p class="muted" data-info></p>
+      <section class="group" data-res aria-label="Apps in the store"></section>`;
+    $('[data-q]', w.body).value = st.q;
+    $('[data-q]', w.body).oninput = (e) => { clearTimeout(w.qt); w.qt = setTimeout(() => { st.q = e.target.value; w.list(); }, 200); };
+    const own = $('[data-own]', w.body); if (own) own.onclick = () => customWizard();
   }
-  $('[data-info]', pane).innerHTML = (r.loading ? `The store is still loading the rest of its catalog. ${can('store.repos') ? '<button class="link" data-sync>Load it now</button>' : 'Try again in a moment.'} ` : '') + (r.total ? `${apps.length} of ${r.total} apps. <span class="badge ok">✓ Verified</span> passed ZeroOS's install test. <span class="badge mute">Community</span> comes straight from the catalog.` : '');
-  const sy = $('[data-sync]', pane); if (sy) sy.onclick = (e) => busy(e.currentTarget, async () => { await POST('/api/store/sync'); w.list(); });
-  const cards = $('[data-cards]', pane); cards.innerHTML = '';
-  if (r.total && !apps.length) cards.innerHTML = '<p class="muted">No apps match.</p>';
+  const chips = $('[data-chips]', w.body);
+  chips.innerHTML = `<button class="chip ${!st.cat && !st.installedOnly ? 'on' : ''}" data-c="">All</button>${r.categories.map((c) => `<button class="chip ${st.cat === c ? 'on' : ''}" data-c="${esc(c)}">${esc(catName(c))}</button>`).join('')}<button class="chip ${st.installedOnly ? 'on' : ''}" data-inst>Installed</button><button class="chip ${st.verified ? 'on' : ''}" data-v aria-pressed="${st.verified}">Only verified</button>`;
+  $$('[data-c]', chips).forEach((b) => b.onclick = () => { st.cat = b.dataset.c; st.installedOnly = false; w.list(); });
+  $('[data-inst]', chips).onclick = () => { st.installedOnly = !st.installedOnly; st.cat = ''; w.list(); };
+  $('[data-v]', chips).onclick = () => { st.verified = !st.verified; w.list(); };
+  const apps = st.installedOnly ? r.apps.filter((a) => a.installed) : r.apps;
+  $('[data-info]', w.body).innerHTML = (r.loading ? `The store is still loading the rest of its catalog. ${can('store.repos') ? '<button class="link" data-sync>Load it now</button>' : 'Try again in a moment.'} ` : '') + (r.total ? `${apps.length} of ${r.total} apps, from the ZeroOS and CasaOS catalogs. <span class="badge ok">Verified</span> passed ZeroOS's install test.` : '');
+  const sy = $('[data-sync]', w.body); if (sy) sy.onclick = (e) => busy(e.currentTarget, async () => { await POST('/api/store/sync'); w.list(); });
+  const res = $('[data-res]', w.body);
+  res.innerHTML = `<div class="gh"><h2>${st.q ? 'Results' : st.installedOnly ? 'Installed' : st.cat ? esc(catName(st.cat)) : 'All apps'}</h2></div>` + (r.total && !apps.length ? '<div class="lrow"><p class="muted">No apps match.</p></div>' : '');
   for (const a of apps) {
-    const c = el(`<button class="scard"><div class="row" style="flex-wrap:nowrap">${icon(a.id, a.name)}<div class="col grow" style="gap:.25em"><strong>${esc(a.name)}</strong><span class="badge ${a.verified ? 'ok' : 'mute'}" style="align-self:flex-start">${a.verified ? '✓ Verified' : 'Community'}</span></div></div><p>${esc(a.shortDesc)}</p><div class="between"><span class="muted">${a.installed ? 'Installed' : ''}</span><span class="btn sm ${a.installed ? '' : 'pri'}">${a.installed ? 'View' : 'Get'}</span></div></button>`);
-    c.onclick = () => w.show(a.id); cards.append(c);
+    const inst = a.installed && S.apps.find((x) => x.id === a.installed);
+    const row = el(`<div class="lrow">${icon(a.id, a.name)}<div class="lbl"><p style="display:flex;gap:.5em;align-items:center;flex-wrap:wrap"><a href="#/store/${encodeURIComponent(a.id)}" style="color:inherit;text-decoration:none">${esc(a.name)}</a> ${sourceTag(a)}</p><p>${esc(a.shortDesc)}</p></div>${inst && !inst.noGui && inst.perms.includes('app.open') ? `<button class="btn" data-open>Open</button>` : a.installed ? `<a class="btn" href="#/apps/${encodeURIComponent(a.installed)}">Installed</a>` : can('apps.install') ? `<a class="btn pri" href="#/store/${encodeURIComponent(a.id)}">Get</a>` : ''}</div>`);
+    const ob = $('[data-open]', row); if (ob) ob.onclick = () => openApp(inst.id);
+    res.append(row);
   }
 }
 async function storeApp(w, id, seq) {
-  const pane = $('.pane', w.body);
-  let r; try { r = await GET('/api/store/' + encodeURIComponent(id)); } catch (e) { return oops(e); }
+  let r; try { r = await GET('/api/store/' + encodeURIComponent(id)); } catch (e) { w.body.innerHTML = `${crumb('#/store', 'Store', 'Not found')}<div class="note bad">${esc(e.message)}</div>`; return; }
   if (seq !== w.seq) return;
   const a = r.app, inst = S.apps.find((x) => x.storeId === id);
+  setTitle(w, a.name);
   const about = (a.description || '').split(/\n#+\s*Folder Info/i)[0].replace(/^#+\s*/gm, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`]{1,2}/g, '').trim();
-  pane.innerHTML = `<div><button class="link" data-back>← Store</button></div>
-    <div class="between"><div class="row" style="flex-wrap:nowrap">${icon(a.id, a.name, '4.4em')}<div class="col" style="gap:.3em"><h1>${esc(a.name)}</h1><div class="row" style="gap:.4em"><span class="badge ${a.verified ? 'ok' : 'mute'}">${a.verified ? '✓ Verified' : 'Community'}</span>${a.categories.map((c) => `<span class="badge info">${esc(catName(c))}</span>`).join('')}</div></div></div>
-      <div class="row">${inst && inst.update && inst.perms.includes('app.update') ? `<button class="btn pri" data-upd>${inst.update === 'newer build' ? 'Update' : 'Update to ' + esc(inst.update)}</button>` : ''}${inst ? `<button class="btn" data-open>Open</button>` : ''}${can('apps.install') ? `<button class="btn pri" data-get>${inst ? 'Get another copy' : 'Get'}</button>` : ''}</div></div>
-    <p style="font-size:1.05em">${esc(a.shortDesc)}</p>
+  w.body.innerHTML = `${crumb('#/store', 'Store', a.name)}
+    <div class="head">${icon(a.id, a.name, '4.6em')}<div class="t"><h1>${esc(a.name)}</h1><div class="row" style="gap:.4em;margin-top:.5em">${sourceTag(a)}${a.categories.map((c) => `<span class="badge mute">${esc(catName(c))}</span>`).join('')}</div></div>
+      <div class="row">${inst && inst.update && inst.perms.includes('app.update') ? `<button class="btn" data-upd>${inst.update === 'newer build' ? 'Update' : 'Update to ' + esc(inst.update)}</button>` : ''}${inst ? `<a class="btn" href="#/apps/${encodeURIComponent(inst.id)}">Settings</a>${!inst.noGui && inst.perms.includes('app.open') ? '<button class="btn" data-open>Open</button>' : ''}` : ''}${can('apps.install') ? `<button class="btn pri" data-get>${inst ? 'Get another copy' : 'Get'}</button>` : ''}</div></div>
+    <p style="font-size:1.1em">${esc(a.shortDesc)}</p>
     ${a.usesDocker ? '<div class="note warn">This app controls Docker on the whole mini PC (it needs that to do its job), so only the owner can install it.</div>' : ''}
-    <div class="desc">${esc(about)}</div>
+    <section class="card"><h2>About</h2><div class="desc">${esc(about) || '<span class="muted">No description.</span>'}</div>
     ${a.catalog === 'casaos' ? '<p class="muted">From the CasaOS app store, adapted by ZeroOS so it installs the same way as the rest.</p>' : ''}
-    ${a.website ? `<p class="muted">Website: <a href="${esc(a.website)}" target="_blank" rel="noopener noreferrer">${esc(a.website)}</a></p>` : ''}`;
-  pane.scrollTop = 0;
-  $('[data-back]', pane).onclick = () => { pane.innerHTML = ''; w.list(); };
-  const ob = $('[data-open]', pane); if (ob) ob.onclick = () => openApp(inst.id);
-  const gb = $('[data-get]', pane); if (gb) gb.onclick = () => installWizard(a, r.gpuAvailable && a.catalog !== 'casaos');
-  const upb = $('[data-upd]', pane); if (upb) upb.onclick = () => updateApp(inst.id);
+    ${a.website ? `<p class="muted">Website: <a href="${esc(a.website)}" target="_blank" rel="noopener noreferrer">${esc(a.website)}</a></p>` : ''}</section>`;
+  const ob = $('[data-open]', w.body); if (ob) ob.onclick = () => openApp(inst.id);
+  const gb = $('[data-get]', w.body); if (gb) gb.onclick = () => installWizard(a, r.gpuAvailable && a.catalog !== 'casaos');
+  const upb = $('[data-upd]', w.body); if (upb) upb.onclick = () => updateApp(inst.id);
 }
-
 // The install wizard asks only what has no good default.
 function installWizard(a, gpuAvailable) {
   const fields = a.form.filter((f) => f.type !== 'random');
@@ -247,7 +356,7 @@ function jobProgress(a, jobId, appId, o) {
   }, 1200);
 }
 function installProgress(a, jobId, appId) {
-  jobProgress(a, jobId, appId, { title: 'Installing ' + a.name, doing: 'installing', okText: a.name + ' is ready. It is on your desktop.', okToast: a.name + ' is ready.', failToast: a.name + " didn't install.", open: true,
+  jobProgress(a, jobId, appId, { title: 'Installing ' + a.name, doing: 'installing', okText: a.name + ' is ready. It is in Apps.', okToast: a.name + ' is ready.', failToast: a.name + " didn't install.", open: true,
     onFail: (d, foot) => { foot.insertAdjacentHTML('beforeend', '<button class="btn danger" data-rm>Remove it</button>'); $('[data-rm]', d.el).onclick = async () => { await DEL(`/api/apps/${appId}?data=1`).catch(oops); d.close(); refresh(); }; } });
 }
 
@@ -302,7 +411,7 @@ function customWizard(id, src) {
       try {
         if (!edit) { const r = await POST('/api/custom', body); d.close(); refresh(); installProgress(a, r.job, r.appId); return; }
         const r = await PUT(`/api/apps/${id}/compose`, { ...body, noUndo }); d.close(); refresh();
-        jobProgress(a, r.job, id, { title: 'Changing ' + st.name, doing: 'changing it', okText: `${st.name} now runs the new compose file. You can undo this for a week in its settings.`, okToast: st.name + ' was changed.', failToast: st.name + " wasn't changed.", open: true });
+        jobProgress(a, r.job, id, { title: 'Changing ' + st.name, doing: 'changing it', okText: `${st.name} now runs the new compose file. You can undo this for a week on its page.`, okToast: st.name + ' was changed.', failToast: st.name + " wasn't changed.", open: true });
       } catch (err) {
         if (err.data && err.data.noSpace && !noUndo) { note.textContent = err.message + ' You can free up space first, or save without a way back.'; note.classList.remove('hide');
           const b = $('[data-go]', box); b.textContent = 'Save without a way back'; b.classList.remove('pri'); b.classList.add('danger'); f.onsubmit = (e) => { e.preventDefault(); send(true); };
@@ -327,7 +436,7 @@ function updateApp(id) {
   const go = (noUndo) => busy($('[data-go]', d.el), async () => {
     const note = $('.note', d.el);
     try { const r = await POST(`/api/apps/${id}/update`, { noUndo }); d.close(); refresh();
-      jobProgress(a, r.job, id, { title: 'Updating ' + a.name, doing: 'updating', okText: `${a.name} is now on ${build ? 'the newer build' : a.update}. You can undo this for a week in its settings.`, okToast: a.name + ' was updated.', failToast: a.name + " wasn't updated.", open: true });
+      jobProgress(a, r.job, id, { title: 'Updating ' + a.name, doing: 'updating', okText: `${a.name} is now on ${build ? 'the newer build' : a.update}. You can undo this for a week on its page.`, okToast: a.name + ' was updated.', failToast: a.name + " wasn't updated.", open: true });
     } catch (e) {
       if (e.data && e.data.noSpace && !noUndo) {
         note.textContent = e.message + ' You can free up space first, or update without a way back.'; note.classList.remove('hide');
@@ -347,201 +456,234 @@ async function undoUpdate(id, undo) {
   } catch (e) { oops(e); }
 }
 
-// --- one app's settings window ---------------------------------------------------------------
-const STATE_TEXT = { running: 'Working normally', starting: 'Starting up…', stopped: 'Stopped', waiting: 'Waiting for your NAS', crashed: 'Stopped unexpectedly', failed: "Didn't install", installing: 'Installing…', removing: 'Removing…', updating: 'Updating…', backup: 'Busy with a backup…' };
-function openAppSettings(id, tab) {
-  const a = S.apps.find((v) => v.id === id); if (!a) return;
-  const win = openWin({ key: 'appset:' + id, title: a.name + ' settings', iconHTML: icon(a.storeId, a.name), w: 860, h: 620, render(body, w) {
-    body.innerHTML = `<nav class="side" aria-label="${esc(a.name)} settings"></nav><div class="pane"></div>`;
-    w.go = (t) => { w.tab = t; appSettingsDraw(w, id); liveKick(w); };
-    w.tab = 'overview';
-    w.watch = () => ['/api/apps/' + id].concat(w.tab === 'access' ? [`/api/apps/${id}/access`] : w.tab === 'backups' ? [`/api/apps/${id}/backups`] : w.tab === 'activity' ? ['/api/activity?app=' + encodeURIComponent(id)] : []);
-    w.redrawQuiet = () => appSettingsDraw(w, id);
-  } });
-  win.go(tab || win.tab || 'overview');
+// --- one app's page ----------------------------------------------------------------------------
+function appPage(w, id, tab) {
+  w.appId = id; w.tab = tab;
+  w.go = (t) => go('#/apps/' + encodeURIComponent(id) + (t === 'overview' ? '' : '/' + t));
+  w.watch = () => ['/api/apps/' + id].concat(w.tab === 'overview' || w.tab === 'backups' ? [`/api/apps/${id}/backups`] : []).concat(w.tab === 'access' ? [`/api/apps/${id}/access`] : w.tab === 'activity' ? ['/api/activity?app=' + encodeURIComponent(id)] : []);
+  w.redrawQuiet = () => appPageDraw(w, id);
+  appPageDraw(w, id).then(() => liveKick(w));
 }
-async function appSettingsDraw(w, id) {
-  const side = $('.side', w.body), pane = $('.pane', w.body);
+async function appPageDraw(w, id) {
   w.tickFn = null;
-  let d; try { d = await GET('/api/apps/' + id); } catch (e) { pane.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+  let d; try { d = await GET('/api/apps/' + id); } catch (e) { w.body.innerHTML = `${crumb('#/apps', 'Apps', id)}<div class="note bad">${esc(e.message)}</div>`; return; }
+  if (WINS.get(w.key) !== w) return;
   const a = d.app, has = (p) => d.perms.includes(p);
-  const tabs = [['overview', 'Overview', true], ['folders', 'Folders', has('app.settings')], ['sharing', 'Sharing', has('app.share')], ['access', 'Who can use it', has('app.access')], ['backups', 'Backups', has('app.backups')], ['compose', 'Compose file', !!d.canCompose], ['activity', 'Activity', true], ['log', 'Log', has('app.settings')]].filter((t) => t[2]);
+  setTitle(w, a.name);
+  const tabs = [['overview', 'Overview', true], ['sharing', 'Share online', has('app.share') && !a.noGui], ['lan', 'Home network', true], ['backups', 'Backups', has('app.backups')], ['folders', 'Folders', has('app.settings')], ['access', 'Who can use it', has('app.access')], ['activity', 'Activity', true], ['log', 'Log', has('app.settings')], ['compose', 'Compose file', !!d.canCompose]].filter((t) => t[2]);
   if (!tabs.some((t) => t[0] === w.tab)) w.tab = 'overview';
-  side.innerHTML = tabs.map(([k, l]) => `<button data-t="${k}" class="${w.tab === k ? 'on' : ''}">${l}</button>`).join('');
-  $$('[data-t]', side).forEach((b) => b.onclick = () => w.go(b.dataset.t));
-  const redraw = () => { refresh(); appSettingsDraw(w, id); };
   const running = !['stopped', 'failed', 'installing', 'updating', 'backup'].includes(a.state), working = ['updating', 'backup'].includes(a.state);
-  if (w.tab === 'overview') {
-    const bad = ['waiting', 'crashed', 'failed'].includes(a.state);
-    pane.innerHTML = `<div class="between"><div class="row" style="flex-wrap:nowrap">${icon(a.storeId, a.name, '3.8em')}<div class="col" style="gap:.25em"><h1>${esc(a.name)}</h1><span class="${bad ? '' : 'muted'}" ${bad ? 'style="color:var(--warn);font-weight:600"' : ''}>${esc(STATE_TEXT[a.state] || a.state)}</span></div></div>
-        <div class="row">${has('app.open') && !a.noGui && running ? `<button class="btn" data-tab>Open in a new tab</button><button class="btn pri" data-open>Open</button>` : ''}</div></div>
-      ${a.problem ? `<div class="note warn">${esc(a.problem)}</div>` : ''}
+  const bad = BAD.includes(a.state);
+  w.body.innerHTML = `${crumb('#/apps', 'Apps', a.name)}
+    <div class="head">${icon(a.storeId, a.name, '4.4em')}<div class="t"><h1 class="dup">${esc(a.name)}</h1><p class="muted" style="display:flex;align-items:center;gap:.5em;flex-wrap:wrap;font-size:1em">${stateDot(a.state)}<span ${bad ? 'style="color:var(--warn);font-weight:600"' : ''}>${esc(STATE_TEXT[a.state] || a.state)}</span>${d.version && d.version !== 'custom' ? `<span>· ${esc(d.version)}</span>` : ''}<span data-mem></span></p></div>
+      <div class="row">${has('app.power') ? (running ? `<button class="btn" data-act="restart">Restart</button><button class="btn" data-act="stop">Stop</button>` : a.state !== 'installing' ? `<button class="btn" data-act="start">Start</button>` : '') : ''}${has('app.open') && !a.noGui && running ? `<button class="btn pri" data-open>Open ${esc(a.name)}</button>` : ''}</div></div>
+    ${a.problem ? `<div class="note warn">${esc(a.problem)}</div>` : ''}
+    <div class="sub2"><nav class="subnav" aria-label="${esc(a.name)}">${tabs.map(([k, l]) => `<button data-t="${k}" class="${w.tab === k ? 'on' : ''}" ${w.tab === k ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav><div class="pane" data-apppane></div></div>`;
+  $$('[data-t]', w.body).forEach((b) => b.onclick = () => w.go(b.dataset.t));
+  const o = $('[data-open]', w.body); if (o) o.onclick = () => openApp(id);
+  $$('[data-act]', w.body).forEach((b) => b.onclick = () => busy(b, async () => { await POST(`/api/apps/${id}/${b.dataset.act}`); refresh(); appPageDraw(w, id); }));
+  GET('/api/appstats').then((u) => { const m = $('[data-mem]', w.body); if (m && u[id]) m.textContent = '· uses ' + fmtBytes(u[id].mem) + ' memory'; }).catch(() => 0);
+  const pane = $('[data-apppane]', w.body);
+  const redraw = () => { refresh(); appPageDraw(w, id); };
+  return (APP_TABS[w.tab] || APP_TABS.overview)(w, pane, d, { a, has, running, working, redraw, id });
+}
+const APP_TABS = {
+  async overview(w, pane, d, { a, has, running, working, redraw, id }) {
+    let bk = null; if (has('app.backups')) bk = await GET(`/api/apps/${id}/backups`).catch(() => null);
+    const shareSub = d.secure ? esc(d.secure.address) : d.tunnel ? (d.tunnel.address ? esc(d.tunnel.address) + ' · works from anywhere' : 'Getting its address from playit…') : d.playitLinked ? 'Off: only reachable at home.' : 'Link playit under Sharing online first.';
+    const lan = d.lan;
+    const lanSub = !lan.can ? `${esc(a.name)} doesn't need its own address.` : !lan.system ? 'Apps on the home network is switched off for the whole server, under System.' : !lan.on ? 'Off: devices at home reach it through this mini PC.' : lan.ip ? `Own address ${esc(lan.ip)}, so TVs and phones find it by themselves.` : lan.why ? esc(lan.why) : 'Asking your router for an address…';
+    const p = bk && bk.plan;
+    const newest = bk && bk.list.length ? bk.list[0] : null;
+    const backSub = !bk ? '' : !p.set ? 'No place for backups has been chosen yet.' : !p.connected ? 'The place for backups isn\'t connected right now.' : newest ? `Last backup: ${esc(fmtTime(newest.at))}${bk.auto && p.when !== 'off' ? ` · ${p.when === 'weekly' ? 'every Sunday' : 'every night'} at ${String(p.hour).padStart(2, '0')}:00` : ''}` : 'No backup of this app yet.';
+    const folderSub = d.folders.map((f) => `${esc(f.rootLabel)}${f.path && f.path !== '/' ? esc(f.path.replace(/\//g, ' › ')) : ''}${f.connected ? '' : ' (not connected)'}`).join(', ');
+    pane.innerHTML = `
       ${a.noGui ? '<div class="note info">This app has no page of its own to open. It works in the background.</div>' : ''}
-      ${d.update && !working ? `<div class="box" style="border-color:var(--accent)"><div class="between"><div class="col" style="gap:.1em"><h3>Update available</h3><span>${d.update.build ? `A newer build of ${esc(a.name)} can be downloaded.` : `Version ${esc(d.update.to)} is in the Store. ${esc(a.name)} is on ${esc(d.update.from || 'an older version')}.`}</span></div>${has('app.update') ? '<button class="btn pri" data-update>Update</button>' : ''}</div><span class="muted">ZeroOS keeps a copy first, so an update can be undone for a week.</span></div>` : ''}
-      ${d.undo && !working ? `<div class="box"><div class="between"><div class="col" style="gap:.1em"><h3>${d.undo.restore ? 'Backup put back' : d.undo.edit ? 'Changed' : 'Updated'} ${fmtTime(d.undo.at)}</h3><span>You can go back to ${d.undo.restore ? 'how it was just before that' : d.undo.edit ? 'the compose file as it was' : d.undo.build ? 'the previous build' : 'version ' + esc(d.undo.version)}, with everything exactly as it was, until ${fmtTime(d.undo.at + d.undoDays * 86400)}.</span></div>${has('app.update') ? `<div class="row"><button class="btn sm" data-undo>${d.undo.restore ? 'Undo putting it back' : d.undo.edit ? 'Undo the change' : 'Undo the update'}</button><button class="btn sm" data-keepver>${d.undo.restore ? 'Keep it like this' : 'Keep this version'}</button></div>` : ''}</div><span class="muted">The copy takes ${fmtBytes(d.undo.size)}. "${d.undo.restore ? 'Keep it like this' : 'Keep this version'}" deletes it now.</span></div>` : ''}
-      <div class="cards">
-        ${d.folders.length ? `<div class="box"><div class="between"><h3>Folders</h3>${has('app.settings') ? '<button class="link" data-go="folders">Change</button>' : ''}</div>${d.folders.map((f) => `<span>${esc(f.label)}: <strong>${esc(f.rootLabel)}${f.path && f.path !== '/' ? esc(f.path.replace(/\//g, ' / ')) : ''}</strong>${f.connected ? '' : ' <span class="badge warn">Not connected</span>'}</span>`).join('')}<span class="muted">Its own data stays on this mini PC's SSD.</span></div>` : ''}
-        ${has('app.share') && !a.noGui ? `<div class="box"><div class="between"><h3>Share online</h3><button class="link" data-go="sharing">${d.tunnel || d.secure ? 'Manage' : 'Set up'}</button></div>${d.secure ? `<code class="addr">${esc(d.secure.address)}</code>` : ''}${d.tunnel ? (d.tunnel.address ? `<code class="addr">${esc(d.tunnel.address)}</code>` : '<span class="muted">Getting its address…</span>') : (d.secure ? '' : '<span class="muted">Only reachable at home.</span>')}</div>` : ''}
-        <div class="box"><div class="between"><h3>Who can use it</h3>${has('app.access') ? '<button class="link" data-go="access">Change</button>' : ''}</div><div class="row" style="gap:.3em">${d.people.map((p) => `<span class="av" style="background:${colorOf(p)};color:#fff" title="${esc(p)}">${esc(p[0].toUpperCase())}</span>`).join('')}</div><span class="muted">${esc(d.people.join(', '))}</span></div>
-        ${a.settings.lan && running ? `<div class="box"><h3>Home network</h3><span>Devices at home see ${esc(a.name)} as a device of its own, at <code class="addr">${esc(a.settings.lan.ip)}</code>. It finds them, and they find it.</span></div>` : ''}
-        ${d.gpuAvailable && has('app.settings') ? `<div class="box"><div class="between"><h3>Graphics chip</h3><input type="checkbox" class="switch" data-gpu ${a.settings.gpu ? 'checked' : ''} aria-label="Let this app use the graphics chip"></div><span class="muted">Lets the app use this mini PC's graphics chip, for faster video.</span></div>` : ''}
-      </div>
-      <div class="row">${has('app.power') ? (running ? `<button class="btn" data-act="restart">Restart</button><button class="btn" data-act="stop">Stop</button>` : a.state !== 'installing' ? `<button class="btn pri" data-act="start">Start</button>` : '') : ''}${has('app.remove') ? `<button class="btn danger" data-rm>Remove</button>` : ''}</div>
-      ${has('app.update') && !d.update && !working && a.state !== 'installing' ? `<p class="muted"><button class="link" data-check>Check for a newer build</button></p>` : ''}
-      ${d.custom ? '<p class="muted">Your own app, from a compose file</p>' : ''}
-      ${d.store ? `<p class="muted">${d.version ? 'Version ' + esc(d.version) + ' · ' : ''}From the Store${d.store.verified ? ' · Verified' : ' · Community'}${d.store.website ? ` · <a href="${esc(d.store.website)}" target="_blank" rel="noopener noreferrer">Website</a>` : ''}</p>` : ''}`;
-    const o = $('[data-open]', pane); if (o) { o.onclick = () => openApp(id); $('[data-tab]', pane).onclick = () => openApp(id, true); }
-    $$('[data-go]', pane).forEach((b) => b.onclick = () => w.go(b.dataset.go));
-    $$('[data-act]', pane).forEach((b) => b.onclick = () => busy(b, async () => { await POST(`/api/apps/${id}/${b.dataset.act}`); redraw(); }));
+      ${d.update && !working ? `<section class="card hl" style="flex-direction:row;align-items:center;flex-wrap:wrap"><div class="lbl"><p>${d.update.build ? 'A newer build is ready' : 'Update to ' + esc(d.update.to)}</p><p>Its data is saved first, so you can undo it for a week.</p></div>${has('app.update') ? '<button class="btn pri" data-update>Update</button>' : ''}</section>` : ''}
+      ${d.undo && !working ? `<section class="card" style="flex-direction:row;align-items:center;flex-wrap:wrap"><div class="lbl"><p>${d.undo.restore ? 'Backup put back' : d.undo.edit ? 'Changed' : 'Updated'} ${esc(fmtTime(d.undo.at))}</p><p>You can go back to ${d.undo.restore ? 'how it was just before that' : d.undo.edit ? 'the compose file as it was' : d.undo.build ? 'the previous build' : 'version ' + esc(d.undo.version)} until ${esc(fmtTime(d.undo.at + d.undoDays * 86400))}. The copy takes ${fmtBytes(d.undo.size)}.</p></div>${has('app.update') ? `<button class="btn" data-undo>${d.undo.restore ? 'Undo putting it back' : d.undo.edit ? 'Undo the change' : 'Undo the update'}</button><button class="btn" data-keepver>${d.undo.restore ? 'Keep it like this' : 'Keep this version'}</button>` : ''}</section>` : ''}
+      <section class="group" aria-label="Reaching ${esc(a.name)}">
+        ${has('app.share') && !a.noGui ? lrow('Share online', shareSub, d.playitLinked ? sw('data-share', !!d.tunnel, 'Share online') : '<a class="btn" href="#/sharing">Set up</a>') : ''}
+        ${lrow('On your home network', lanSub, lan.can && lan.system && has('app.settings') ? sw('data-lan', lan.on, 'On your home network') : '')}
+      </section>
+      ${bk || (has('app.update') && !d.custom) ? `<section class="group" aria-label="Keeping it safe">
+        ${bk ? lrow(p.set && bk.auto && p.when !== 'off' ? (p.when === 'weekly' ? 'Weekly backup' : 'Nightly backup') + (p.onSsd ? '' : ' to the NAS') : 'Backups', backSub, p.set && p.connected ? `<button class="btn" data-mk ${working || a.state === 'installing' || a.state === 'failed' ? 'disabled' : ''}>Back up now</button>` : bk.canManage ? '<a class="btn" href="#/backups">Choose where</a>' : '') : ''}
+        ${has('app.update') && !d.update && !working && a.state !== 'installing' && !d.custom ? lrow('Updates', 'Up to date.', '<button class="btn" data-check>Check now</button>') : ''}
+      </section>` : ''}
+      <section class="group" aria-label="Access">
+        ${d.folders.length ? lrow('Folders', folderSub + ' · its own data stays on the SSD', has('app.settings') ? `<button class="btn" data-goto="folders">Change</button>` : '') : ''}
+        ${lrow('Who can use it', esc(d.people.join(', ')) || 'Nobody but the owner', has('app.access') ? `<button class="btn" data-goto="access">Change</button>` : '')}
+        ${d.gpuAvailable && has('app.settings') ? lrow('Graphics chip', 'Lets the app use this mini PC\'s graphics chip, for faster video.', sw('data-gpu', a.settings.gpu, 'Let this app use the graphics chip')) : ''}
+      </section>
+      ${has('app.remove') ? `<div><button class="btn danger" data-rm>Remove ${esc(a.name)}</button></div>` : ''}
+      ${d.custom ? '<p class="muted">Your own app, from a compose file.</p>' : ''}
+      ${d.store ? `<p class="muted">${d.version ? 'Version ' + esc(d.version) + ' · ' : ''}From the Store${d.store.verified ? ' · Verified' : ''}${d.store.website ? ` · <a href="${esc(d.store.website)}" target="_blank" rel="noopener noreferrer">Website</a>` : ''}</p>` : ''}`;
+    $$('[data-goto]', pane).forEach((b) => b.onclick = () => w.go(b.dataset.goto));
     const rm = $('[data-rm]', pane); if (rm) rm.onclick = () => removeApp(id);
     const ub = $('[data-update]', pane); if (ub) ub.onclick = () => updateApp(id);
     const ck = $('[data-check]', pane); if (ck) ck.onclick = () => busy(ck, async () => { const r = await POST(`/api/apps/${id}/check`); if (r.update) redraw(); else toast(a.name + ' is up to date.'); });
     const un = $('[data-undo]', pane); if (un) un.onclick = () => undoUpdate(id, d.undo);
-    const kv = $('[data-keepver]', pane); if (kv) kv.onclick = async () => { if (await confirmDlg(d.undo.restore ? 'Keep it like this?' : 'Keep this version?', `The copy for going back to ${d.undo.restore ? 'how it was before the backup was put back' : d.undo.build ? 'the previous build' : d.undo.version} is deleted now, which frees ${fmtBytes(d.undo.size)}. ${d.undo.restore ? 'Putting the backup back' : 'The update'} can't be undone after that.`, 'Delete the copy', true)) busy(kv, async () => { await DEL(`/api/apps/${id}/undo`); redraw(); }); };
+    const kv = $('[data-keepver]', pane); if (kv) kv.onclick = async () => { if (await confirmDlg(d.undo.restore ? 'Keep it like this?' : 'Keep this version?', `The copy for going back to ${d.undo.restore ? 'how it was before the backup was put back' : d.undo.build ? 'the previous build' : esc(d.undo.version)} is deleted now, which frees ${fmtBytes(d.undo.size)}. ${d.undo.restore ? 'Putting the backup back' : 'The update'} can't be undone after that.`, 'Delete the copy', true)) busy(kv, async () => { await DEL(`/api/apps/${id}/undo`); redraw(); }); };
     const g = $('[data-gpu]', pane); if (g) g.onchange = async () => { try { await PUT(`/api/apps/${id}/gpu`, { on: g.checked }); toast('Saved. The app restarts to use it.'); } catch (e) { g.checked = !g.checked; oops(e); } };
-  } else if (w.tab === 'folders') {
-    pane.innerHTML = `<h1>Folders</h1><p class="muted">Big files live in the folders below. ${esc(a.name)}'s own data always stays on this mini PC's SSD.</p>${d.folders.length ? '' : `<p>${esc(a.name)} doesn't use any big-file folders.</p>`}
-      ${d.folders.map((f, i) => `<div class="box"><strong>${esc(f.label)}</strong><div class="row"><code class="addr grow">${esc(f.rootLabel)}${f.path && f.path !== '/' ? esc(f.path.replace(/\//g, ' / ')) : ''}</code>${f.connected ? '' : '<span class="badge warn">Not connected</span>'}<button class="btn sm" data-ch="${i}">Change</button></div></div>`).join('')}`;
+    const sh = $('[data-share]', pane); if (sh) sh.onchange = async () => { sh.disabled = true; try { await PUT(`/api/apps/${id}/share`, { on: sh.checked }); } catch (e) { oops(e); } redraw(); };
+    const ln = $('[data-lan]', pane); if (ln) ln.onchange = async () => { ln.disabled = true; try { await PUT(`/api/apps/${id}/lan`, { on: ln.checked }); toast(ln.checked ? a.name + ' restarts with its own address.' : a.name + ' restarts without its own address.'); } catch (e) { oops(e); } redraw(); };
+    const mk = $('[data-mk]', pane); if (mk) mk.onclick = () => busy(mk, async () => { const r = await POST(`/api/apps/${id}/backups`); refresh();
+      jobProgress(a, r.job, id, { title: 'Backing up ' + a.name, doing: 'backing up', okText: `The backup of ${a.name} is in ${p.label}.`, okToast: a.name + ' was backed up.', failToast: a.name + " wasn't backed up." }); });
+    if (d.tunnel && !d.tunnel.address) setTimeout(() => { if (WINS.get(w.key) === w && w.tab === 'overview' && !$('#layer').children.length) appPageDraw(w, id); }, 5000);
+  },
+  async lan(w, pane, d, { a, has, redraw, id }) {
+    const lan = d.lan;
+    pane.innerHTML = `<section class="group">${lrow('On your home network', !lan.can ? `${esc(a.name)} doesn't need its own address: nothing in it looks for devices at home.` : !lan.system ? 'Switched off for the whole server.' : lan.on ? (lan.ip ? `Devices at home see ${esc(a.name)} as a device of its own, at <code class="addr">${esc(lan.ip)}</code>. It finds them, and they find it.` : lan.why ? esc(lan.why) : 'Asking your router for an address…') : 'Off: devices at home reach it through this mini PC\'s address.', lan.can && lan.system && has('app.settings') ? sw('data-lan', lan.on, 'On your home network') : '')}</section>
+      ${!lan.system && can('system.manage') ? '<div><a class="btn" href="#/system">Open System</a></div>' : ''}
+      <p class="muted">With its own address, apps like Jellyfin and Home Assistant are found by TVs, phones and smart devices by themselves, and show up in your router under their own name. It needs the mini PC on a cable to the router.</p>`;
+    const ln = $('[data-lan]', pane); if (ln) ln.onchange = async () => { ln.disabled = true; try { await PUT(`/api/apps/${id}/lan`, { on: ln.checked }); toast(ln.checked ? a.name + ' restarts with its own address.' : a.name + ' restarts without its own address.'); } catch (e) { oops(e); } redraw(); };
+  },
+  async folders(w, pane, d, { a, redraw, id }) {
+    pane.innerHTML = `<p class="muted">Big files live in the folders below. ${esc(a.name)}'s own data always stays on this mini PC's SSD.</p>
+      ${d.folders.length ? `<section class="group">${d.folders.map((f, i) => lrow(esc(f.label), `${esc(f.rootLabel)}${f.path && f.path !== '/' ? esc(f.path.replace(/\//g, ' › ')) : ''}${f.connected ? '' : ' · not connected'}`, `<button class="btn" data-ch="${i}">Change</button>`)).join('')}</section>` : `<p>${esc(a.name)} doesn't use any big-file folders.</p>`}`;
     $$('[data-ch]', pane).forEach((b) => b.onclick = async () => { const f = d.folders[+b.dataset.ch]; const p = await pickFolder(f.label); if (!p) return;
       busy(b, async () => { await PUT(`/api/apps/${id}/folders`, { key: f.key, root: p.root, path: p.path }); toast('Folder changed. The app restarts to use it.'); redraw(); }); });
-  } else if (w.tab === 'sharing') {
-    pane.innerHTML = `<h1>Share online</h1><p class="muted">Reach ${esc(a.name)} from outside your home through playit.gg. No router setup needed.</p>
-      ${!d.playitLinked ? `<div class="note info">Link a playit account first.</div><div><button class="btn pri" data-pl>Set up sharing</button></div>` : `
-      <div class="box"><div class="between"><strong>Share ${esc(a.name)} online</strong><input type="checkbox" class="switch" data-sw ${d.tunnel ? 'checked' : ''} aria-label="Share ${esc(a.name)} online"></div>
-      ${d.tunnel ? (d.tunnel.address ? `<div class="row" style="flex-wrap:nowrap"><code class="addr grow">${esc(d.tunnel.address)}</code><button class="btn sm" data-copy1>Copy</button></div><span class="muted">Anyone with this address reaches ${esc(a.name)}'s own sign-in page. Use a strong password there.</span>` : '<div class="row"><span class="spinner dark"></span><span class="muted">Getting its address from playit…</span></div>') : '<span class="muted">Off: only reachable at home.</span>'}</div>`}`;
+  },
+  async sharing(w, pane, d, { a, redraw, id }) {
+    pane.innerHTML = `<p class="muted">Reach ${esc(a.name)} from outside your home through playit.gg. No router setup needed.</p>
+      ${!d.playitLinked ? `<div class="note info">Link a playit account first.</div><div><a class="btn pri" href="#/sharing">Set up sharing</a></div>` : `
+      <section class="group">${lrow(`Share ${esc(a.name)} online`, d.tunnel ? (d.tunnel.address ? `${esc(d.tunnel.address)} · anyone with this address reaches ${esc(a.name)}'s own sign-in page. Use a strong password there.` : 'Getting its address from playit…') : 'Off: only reachable at home.', (d.tunnel && d.tunnel.address ? '<button class="btn" data-copy1>Copy</button>' : '') + sw('data-sw', !!d.tunnel, `Share ${a.name} online`))}</section>`}`;
     if (d.sharingNote) pane.insertAdjacentHTML('beforeend', `<div class="note info">${esc(d.sharingNote)}</div>`);
     if (d.playitLinked) { pane.insertAdjacentHTML('beforeend', secureBox({ secure: d.secure, premium: d.playitPremium, port: d.port, what: 'each app', canSetUp: true })); secureWire(pane, redraw, async () => !!(await GET(`/api/apps/${id}`)).secure); }
-    const pl = $('[data-pl]', pane); if (pl) pl.onclick = () => openSettings('sharing');
-    const sw = $('[data-sw]', pane); if (sw) sw.onchange = async () => { sw.disabled = true; try { await PUT(`/api/apps/${id}/share`, { on: sw.checked }); } catch (e) { oops(e); } redraw(); };
+    const s = $('[data-sw]', pane); if (s) s.onchange = async () => { s.disabled = true; try { await PUT(`/api/apps/${id}/share`, { on: s.checked }); } catch (e) { oops(e); } redraw(); };
     const cp = $('[data-copy1]', pane); if (cp) cp.onclick = () => copyText(d.tunnel.address);
-    if (d.tunnel && !d.tunnel.address) setTimeout(() => { if (w.tab === 'sharing' && document.body.contains(pane)) appSettingsDraw(w, id); }, 5000);
-  } else if (w.tab === 'access') {
-    let acc; try { acc = await GET(`/api/apps/${id}/access`); } catch (e) { pane.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    if (d.tunnel && !d.tunnel.address) setTimeout(() => { if (WINS.get(w.key) === w && w.tab === 'sharing' && !$('#layer').children.length) appPageDraw(w, id); }, 5000);
+  },
+  async access(w, pane, d, { a, id }) {
+    const acc = await GET(`/api/apps/${id}/access`);
     const cols = acc.perms.filter((p) => p.name !== 'app.view' && d.perms.includes(p.name));
     const short = { 'app.open': 'Open', 'app.power': 'Start/stop', 'app.settings': 'Settings', 'app.share': 'Share online', 'app.backups': 'Backups', 'app.update': 'Update', 'app.access': 'Give access', 'app.remove': 'Remove' };
-    pane.innerHTML = `<h1>Who can use it</h1><p class="muted">Tick what each person may do with ${esc(a.name)}. People with nothing ticked don't see it at all.</p>
+    pane.innerHTML = `<p class="muted">Tick what each person may do with ${esc(a.name)}. People with nothing ticked don't see it at all.</p>
       <div class="tablebox"><table><thead><tr><th scope="col">Person</th>${cols.map((p) => `<th scope="col" title="${esc(p.label)}">${esc(short[p.name] || p.label)}</th>`).join('')}</tr></thead><tbody>
       ${acc.users.map((u) => `<tr><td><strong>${esc(u.username)}</strong><br><span class="muted">${esc(u.role || 'No role')}</span></td>${cols.map((p) => `<td><input type="checkbox" data-u="${u.id}" data-p="${p.name}" ${u.perms.includes(p.name) ? 'checked' : ''} ${u.locked ? 'disabled' : ''} aria-label="${esc(u.username)}: ${esc(p.label)}"></td>`).join('')}</tr>`).join('')}
       </tbody></table></div><p class="muted">Owners and admins can always do everything.</p>`;
     $$('input[data-u]', pane).forEach((c) => c.onchange = async () => { const uid = +c.dataset.u; const perms = $$(`input[data-u="${uid}"]:checked`, pane).map((x) => x.dataset.p);
       try { await PUT(`/api/apps/${id}/access`, { userId: uid, perms }); c.defaultChecked = c.checked; } catch (e) { c.checked = !c.checked; oops(e); } });
-  } else if (w.tab === 'backups') {
-    let b; try { b = await GET(`/api/apps/${id}/backups`); } catch (e) { pane.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+  },
+  async backups(w, pane, d, { a, working, id }) {
+    const b = await GET(`/api/apps/${id}/backups`);
     const p = b.plan, ready = p.set && p.connected, idle = !working && a.state !== 'installing' && a.state !== 'failed';
-    pane.innerHTML = `<div class="between"><div class="col" style="gap:.2em"><h1>Backups</h1><span class="muted">${p.set ? 'Kept in ' + esc(p.label) + '.' : 'A backup is a copy of the app that you can put back later.'}</span></div>${ready ? `<button class="btn pri" data-mk ${idle ? '' : 'disabled'}>Back up now</button>` : ''}</div>
-      ${!p.set ? `<div class="note info">No place for backups has been chosen yet.${b.canManage ? '' : ' Ask someone who manages this server to choose one.'}</div>${b.canManage ? '<div><button class="btn pri" data-setb>Choose where backups go</button></div>' : ''}` : ''}
+    pane.innerHTML = `<div class="between"><p class="muted">${p.set ? 'Kept in ' + esc(p.label) + '.' : 'A backup is a copy of the app that you can put back later.'}</p>${ready ? `<button class="btn pri" data-mk ${idle ? '' : 'disabled'}>Back up now</button>` : ''}</div>
+      ${!p.set ? `<div class="note info">No place for backups has been chosen yet.${b.canManage ? '' : ' Ask someone who manages this server to choose one.'}</div>${b.canManage ? '<div><a class="btn pri" href="#/backups">Choose where backups go</a></div>' : ''}` : ''}
       ${p.set && !p.connected ? '<div class="note warn">The place for backups isn\'t connected right now, so backups can\'t be made or put back. ZeroOS keeps trying to reach it.</div>' : ''}
-      ${p.set ? `<div class="box"><div class="between"><strong>Back up ${esc(a.name)} automatically</strong><input type="checkbox" class="switch" data-keep data-auto ${b.auto ? 'checked' : ''} aria-label="Back up ${esc(a.name)} automatically"></div><span class="muted">${p.when === 'off' ? 'Automatic backups are switched off for the whole server.' : `${p.when === 'weekly' ? 'Every Sunday' : 'Every night'} around ${String(p.hour).padStart(2, '0')}:00. The newest ${p.keep} automatic backups are kept; the ones you make yourself stay until you delete them.`}</span></div>` : ''}
-      ${ready ? (b.list.length ? `<div class="list">${b.list.map((x, i) => `<div class="lrow"><span class="grow"><strong>${fmtTime(x.at)}</strong> <span class="badge">${x.auto ? 'Automatic' : 'Made by hand'}</span><br><span class="muted">${fmtBytes(x.size)}${x.version && x.catalog !== 'custom' ? ' · version ' + esc(x.version) : ''}</span></span><button class="btn sm" data-rs="${i}" ${idle ? '' : 'disabled'}>Put back</button><button class="btn sm danger" data-del="${i}">Delete</button></div>`).join('')}</div>` : '<p class="muted">No backups of this app yet.</p>') : ''}
+      ${p.set ? `<section class="group">${lrow(`Back up ${esc(a.name)} automatically`, p.when === 'off' ? 'Automatic backups are switched off for the whole server.' : `${p.when === 'weekly' ? 'Every Sunday' : 'Every night'} around ${String(p.hour).padStart(2, '0')}:00. The newest ${p.keep} automatic backups are kept; the ones you make yourself stay until you delete them.`, sw('data-keep data-auto', b.auto, `Back up ${a.name} automatically`))}</section>` : ''}
+      ${ready ? (b.list.length ? `<section class="group"><div class="gh"><h2>Backups</h2></div>${b.list.map((x, i) => `<div class="lrow"><div class="lbl"><p>${esc(fmtTime(x.at))} <span class="badge">${x.auto ? 'Automatic' : 'Made by hand'}</span></p><p>${fmtBytes(x.size)}${x.version && x.catalog !== 'custom' ? ' · version ' + esc(x.version) : ''}</p></div><button class="btn" data-rs="${i}" ${idle ? '' : 'disabled'}>Restore</button><button class="btn danger" data-del="${i}">Delete</button></div>`).join('')}</section>` : '<p class="muted">No backups of this app yet.</p>') : ''}
       <p class="muted">A backup holds ${esc(a.name)}'s own data from this mini PC's SSD and its settings. Folders on your NAS aren't part of it. ${esc(a.name)} stops for a moment while a backup is made.</p>`;
-    const sb = $('[data-setb]', pane); if (sb) sb.onclick = () => openSettings('backups');
     const au = $('[data-auto]', pane); if (au) au.onchange = async () => { try { await PUT(`/api/apps/${id}/backups/auto`, { on: au.checked }); } catch (e) { au.checked = !au.checked; oops(e); } };
     const mk = $('[data-mk]', pane); if (mk) mk.onclick = () => busy(mk, async () => { const r = await POST(`/api/apps/${id}/backups`); refresh();
       jobProgress(a, r.job, id, { title: 'Backing up ' + a.name, doing: 'backing up', okText: `The backup of ${a.name} is in ${p.label}.`, okToast: a.name + ' was backed up.', failToast: a.name + " wasn't backed up." }); });
     $$('[data-rs]', pane).forEach((bt) => bt.onclick = async () => { const x = b.list[+bt.dataset.rs];
-      if (!await confirmDlg(`Put the backup from ${fmtTime(x.at)} back?`, `${a.name} goes back to how it was then. What you did in ${a.name} after that is replaced, but ZeroOS keeps how it is now for a week, so you can undo this. Folders on your NAS are not changed.`, 'Put it back', true)) return;
+      if (!await confirmDlg(`Put the backup from ${fmtTime(x.at)} back?`, `${esc(a.name)} goes back to how it was then. What you did in ${esc(a.name)} after that is replaced, but ZeroOS keeps how it is now for a week, so you can undo this. Folders on your NAS are not changed.`, 'Put it back', true)) return;
       busy(bt, async () => { const r = await POST(`/api/apps/${id}/backups/${x.file}/restore`); refresh();
-        jobProgress(a, r.job, id, { title: 'Putting a backup of ' + a.name + ' back', doing: 'putting it back', okText: `${a.name} is back to how it was on ${fmtTime(x.at)}. You can undo this for a week in its settings.`, okToast: 'The backup of ' + a.name + ' was put back.', failToast: 'The backup of ' + a.name + " wasn't put back.", open: true }); }); });
+        jobProgress(a, r.job, id, { title: 'Putting a backup of ' + a.name + ' back', doing: 'putting it back', okText: `${a.name} is back to how it was on ${fmtTime(x.at)}. You can undo this for a week on its page.`, okToast: 'The backup of ' + a.name + ' was put back.', failToast: 'The backup of ' + a.name + " wasn't put back.", open: true }); }); });
     $$('[data-del]', pane).forEach((bt) => bt.onclick = async () => { const x = b.list[+bt.dataset.del];
-      if (await confirmDlg('Delete this backup?', `The backup of ${a.name} from ${fmtTime(x.at)} is deleted from ${p.label}. This frees ${fmtBytes(x.size)}.`, 'Delete', true)) busy(bt, async () => { await DEL(`/api/apps/${id}/backups/${x.file}`); appSettingsDraw(w, id); }); });
-  } else if (w.tab === 'compose') {
-    let src; try { src = await GET(`/api/apps/${id}/compose`); } catch (e) { pane.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
-    pane.innerHTML = `<div class="between"><div class="col" style="gap:.2em"><h1>Compose file</h1><span class="muted">${esc(a.name)} is your own app. This is the file it was made from.</span></div><button class="btn pri" data-editc ${a.state === 'updating' ? 'disabled' : ''}>Change</button></div>
+      if (await confirmDlg('Delete this backup?', `The backup of ${esc(a.name)} from ${fmtTime(x.at)} is deleted from ${esc(p.label)}. This frees ${fmtBytes(x.size)}.`, 'Delete', true)) busy(bt, async () => { await DEL(`/api/apps/${id}/backups/${x.file}`); appPageDraw(w, id); }); });
+  },
+  async compose(w, pane, d, { a, id }) {
+    const src = await GET(`/api/apps/${id}/compose`);
+    pane.innerHTML = `<div class="between"><p class="muted">${esc(a.name)} is your own app. This is the file it was made from.</p><button class="btn pri" data-editc ${a.state === 'updating' ? 'disabled' : ''}>Change</button></div>
       <pre class="log" style="max-height:none;white-space:pre;overflow:auto">${esc(src.compose)}</pre>
       <p class="muted">A change goes through the same steps as an update: ZeroOS keeps a copy first, puts it back if the new file doesn't start, and lets you undo for a week.</p>`;
     $('[data-editc]', pane).onclick = () => customWizard(id, src);
-  } else if (w.tab === 'activity') {
-    pane.innerHTML = `<h1>Activity</h1>${await activityHTML('?app=' + encodeURIComponent(id))}`;
-  } else if (w.tab === 'log') {
-    pane.innerHTML = `<div class="between"><h1>Log</h1><button class="btn sm" data-r>Refresh</button></div><p class="muted">What the app itself has printed. Handy when something isn't working.</p><pre class="log" data-l>Loading…</pre>`;
-    const load = async () => { try { const r = await GET(`/api/apps/${id}/logs`); const l = $('[data-l]', pane); l.textContent = r.log || 'Nothing yet.'; l.scrollTop = l.scrollHeight; } catch (e) { $('[data-l]', pane).textContent = e.message; } };
+  },
+  async activity(w, pane, d, { id }) { pane.innerHTML = await activityHTML('?app=' + encodeURIComponent(id)); },
+  async log(w, pane, d, { id }) {
+    pane.innerHTML = `<div class="between"><p class="muted">What the app itself has printed. Handy when something isn't working.</p><button class="btn sm" data-r>Refresh</button></div><pre class="log" data-l>Loading…</pre>`;
+    const load = async () => { try { const r = await GET(`/api/apps/${id}/logs`); const l = $('[data-l]', pane); if (!l) return; l.textContent = r.log || 'Nothing yet.'; l.scrollTop = l.scrollHeight; } catch (e) { const l = $('[data-l]', pane); if (l) l.textContent = e.message; } };
     $('[data-r]', pane).onclick = load; load();
     // the log follows along by itself, as long as you are reading its end
     w.tickFn = () => { const l = $('[data-l]', pane); if (l && w.tab === 'log' && l.scrollHeight - l.scrollTop - l.clientHeight < 40) load(); };
-  }
-}
+  },
+};
+
 async function copyText(t) { try { await navigator.clipboard.writeText(t); toast('Copied.'); } catch (e) { const d = dialog(`<h2>Copy this address</h2><input type="text" readonly value="${esc(t)}"><div class="foot"><button class="btn pri" data-close>Done</button></div>`); $('input', d.el).select(); } }
 async function activityHTML(query) {
   let rows; try { rows = await GET('/api/activity' + (query || '')); } catch (e) { return `<div class="note bad">${esc(e.message)}</div>`; }
   if (!rows.length) return '<p class="muted">Nothing has happened yet.</p>';
-  return `<div class="list">${rows.map((r) => `<div class="lrow"><span class="grow"><strong>${esc(r.user)}</strong> ${esc(r.action)} ${r.target ? `<strong>${esc(r.target)}</strong>` : ''}${r.ok ? '' : ` <span class="badge bad">Didn't work</span>`}${!r.ok && r.detail ? `<br><span class="muted">${esc(r.detail)}</span>` : ''}</span><span class="muted">${fmtTime(r.ts)}</span></div>`).join('')}</div>`;
+  return `<div class="list">${rows.map((r) => `<div class="lrow"><div class="lbl"><p style="font-weight:400"><strong>${esc(r.user)}</strong> ${esc(r.action)} ${r.target ? `<strong>${esc(r.target)}</strong>` : ''}${r.ok ? '' : ` <span class="badge bad">Didn't work</span>`}</p>${!r.ok && r.detail ? `<p>${esc(r.detail)}</p>` : ''}</div><span class="muted">${esc(fmtTime(r.ts))}</span></div>`).join('')}</div>`;
 }
 
-// --- Settings window -----------------------------------------------------------------------------
-const settingsSections = () => [['users', 'Users and roles', can('users.manage')], ['space', 'Space', true], ['backups', 'Backups', can('backups.manage')], ['sharing', 'Sharing online', true], ['system', 'System', can('system.view')], ['activity', 'Activity', true], ['profile', 'Profile', true]];
-function openSettings(section) {
-  const win = openWin({ key: 'settings', title: 'Settings', iconHTML: sysIcon(SVG.gear, '#475569'), w: 980, h: 680, render(body, w) {
-    body.innerHTML = `<nav class="side" aria-label="Settings sections"></nav><div class="pane"></div>`;
-    w.go = (s) => { w.sec = s; settingsDraw(w); liveKick(w); };
-    w.watch = () => ({
-      users: ['/api/users', '/api/roles'].concat(w.uid && w.view !== 'roles' ? [`/api/users/${w.uid}/apps`] : []),
-      space: ['/api/storage'], backups: ['/api/backups'], sharing: ['/api/sharing'], system: ['/api/system'], activity: ['/api/activity'],
-      profile: [{ url: '/api/me/sessions', pick: (l) => l.map((x) => [x.id, x.current]) }, { url: '/api/me', pick: (u) => [u.username, u.role, u.totp] }],
-    })[w.sec];
-    w.redrawQuiet = () => settingsDraw(w, true);
-  } });
-  win.go(section || win.sec || settingsSections().find((s) => s[2])[0]);
+// --- the settings pages: Sharing online, Storage, Backups, Users, System, Activity, Profile -------
+const SECTIONS = {
+  sharing: ['Sharing online', () => setSharing], space: ['Storage', () => setSpace], backups: ['Backups', () => setBackups], users: ['Users', () => setUsers],
+  system: ['System', () => setSystem], activity: ['Activity', () => setActivity], profile: ['Profile', () => setProfile],
+};
+function settingsPage(w, sec) {
+  w.sec = sec;
+  setTitle(w, SECTIONS[sec][0]);
+  w.go = (s) => openSettings(s);
+  w.watch = () => ({
+    users: ['/api/users', '/api/roles'].concat(w.uid && w.view !== 'roles' ? [`/api/users/${w.uid}/apps`] : []),
+    space: ['/api/storage'], backups: ['/api/backups'], sharing: ['/api/sharing'], system: ['/api/system'], activity: ['/api/activity'],
+    profile: [{ url: '/api/me/sessions', pick: (l) => l.map((x) => [x.id, x.current]) }, { url: '/api/me', pick: (u) => [u.username, u.role, u.totp] }],
+  })[w.sec];
+  w.redrawQuiet = () => settingsDraw(w, true);
+  settingsDraw(w).then(() => liveKick(w));
 }
 function settingsDraw(w, quiet) { // quiet: keep showing the old page until the new one is ready
-  const side = $('.side', w.body), pane = $('.pane', w.body);
-  const secs = settingsSections().filter((s) => s[2]);
-  if (!secs.some((s) => s[0] === w.sec)) w.sec = secs[0][0];
-  side.innerHTML = secs.map(([k, l]) => `<button data-s="${k}" class="${w.sec === k ? 'on' : ''}">${l}</button>`).join('');
-  $$('[data-s]', side).forEach((b) => b.onclick = () => w.go(b.dataset.s));
-  if (!quiet) pane.innerHTML = '<div class="row"><span class="spinner dark"></span></div>';
-  return ({ users: setUsers, space: setSpace, backups: setBackups, sharing: setSharing, system: setSystem, activity: setActivity, profile: setProfile })[w.sec](w, pane).catch((e) => { pane.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; });
+  if (!quiet) w.body.innerHTML = `<div class="head"><div class="t"><h1>${esc(SECTIONS[w.sec][0])}</h1></div></div><div class="row"><span class="spinner dark"></span></div>`;
+  const pane = document.createElement('div'); pane.className = 'col'; pane.style.gap = '1.4em';
+  return SECTIONS[w.sec][1]()(w, pane).then(() => { if (WINS.get(w.key) !== w) return; w.body.innerHTML = ''; w.body.append(pane); }) // the page's parts look things up in pane later, so pane itself goes in
+    .catch((e) => { w.body.innerHTML = `${pageHead(esc(SECTIONS[w.sec][0]))}<div class="note bad">${esc(e.message)}</div>`; });
 }
 
 async function setSpace(w, pane) {
   const d = await GET('/api/storage');
-  pane.innerHTML = `<div class="between"><div class="col" style="gap:.2em"><h1>Space</h1><span class="muted">Apps keep their own data on the SSD. Big files live on your NAS.</span></div>${d.canManage ? '<button class="btn pri" data-add>Add NAS share</button>' : ''}</div>
-    <div class="box"><div class="row" style="flex-wrap:nowrap"><span class="ic" style="--c:var(--accent-l);--s:2.6em;color:var(--accent-d)">${SVG.folder}</span><div class="col grow" style="gap:.1em"><h3>This mini PC's SSD</h3><span class="muted">App data and databases</span></div></div><div class="meter"><span style="width:${pct(d.ssd.used, d.ssd.total)}%"></span></div><div class="between"><span class="muted">${fmtBytes(d.ssd.used)} used</span><span class="muted">${fmtBytes(d.ssd.free)} free</span></div></div>
-    <h2>On your NAS</h2>${d.shares.length ? '' : '<p class="muted">No NAS share added yet.</p>'}
-    <div class="cards">${d.shares.map((s) => `<div class="box" ${s.connected ? '' : 'style="border-color:#E8C79A;background:#FFFBF4"'}><div class="between" style="flex-wrap:nowrap"><div class="col" style="gap:.1em"><h3>${esc(s.name)}</h3><span class="muted">${esc(s.host)}</span></div><span class="badge ${s.connected ? 'ok' : 'warn'}">${s.connected ? 'Connected' : 'Reconnecting'}</span></div>
-      ${s.connected && s.usage ? `<div class="meter"><span style="width:${pct(s.usage.used, s.usage.total)}%"></span></div><div class="between"><span class="muted">${fmtBytes(s.usage.used)} used</span><span class="muted">${fmtBytes(s.usage.free)} free</span></div>` : ''}
-      ${s.connected ? '' : `<span>${esc(s.problem || "Can't reach this share right now.")} ZeroOS keeps trying every 30 seconds, and apps that use it wait and start by themselves.</span>`}
-      <span class="muted">${s.usedBy.length ? 'Used by ' + esc(s.usedBy.join(', ')) : 'Not used by any app yet'}</span>
-      ${d.canManage ? `<div class="row">${s.connected ? '' : `<button class="btn sm" data-re="${s.id}">Try now</button>`}<button class="btn sm" data-login="${s.id}">Change login</button><button class="btn sm danger" data-rm="${s.id}">Remove</button></div>` : ''}</div>`).join('')}</div>`;
-  const again = () => settingsDraw(w);
+  pane.innerHTML = pageHead('Storage', 'Drives in the mini PC and shares on your NAS.', d.canManage ? '<button class="btn pri" data-add>Add a NAS share</button>' : '') + `
+    <section class="group" aria-label="Drives">
+      <div class="gh"><h2>Drives in this mini PC</h2></div>
+      <div class="lrow">${greyIcon(DRIVE_SVG)}<div class="lbl"><p style="display:flex;gap:.5em;align-items:center;flex-wrap:wrap">Main drive <span class="badge mute">Main</span></p><p>This mini PC's SSD · ZeroOS, your apps and their data</p></div>
+        <div style="width:13em;max-width:100%;display:flex;flex-direction:column;gap:.4em"><div class="meter"><span style="width:${pct(d.ssd.used, d.ssd.total)}%"></span></div><span class="muted" style="font-size:.88em">${fmtBytes(d.ssd.used)} used · ${fmtBytes(d.ssd.free)} free</span></div></div>
+    </section>
+    <section class="group" aria-label="NAS shares">
+      <div class="gh">${greyIcon(NAS_SVG)}<div class="lbl"><p>${d.shares.length ? esc([...new Set(d.shares.map((s) => s.host))].join(', ')) : 'Your NAS'}</p><p>${d.shares.length ? `${d.shares.length} ${d.shares.length === 1 ? 'share' : 'shares'} · big files like films, photos and backups` : 'No NAS share added yet.'}</p></div></div>
+      ${d.shares.map((s) => `<div class="lrow"><div class="lbl"><p>${esc(s.name)}</p><p>${s.usedBy.length ? 'Used by ' + esc(s.usedBy.join(', ')) : 'Not used by any app yet'}${s.connected && s.usage ? ` · ${fmtBytes(s.usage.free)} free` : ''}${s.connected ? '' : ' · ' + esc(s.problem || "Can't reach it right now.") + ' ZeroOS keeps trying every 30 seconds, and apps that use it start by themselves.'}</p></div>
+        <span class="badge ${s.connected ? 'ok' : 'warn'}">${s.connected ? 'Connected' : "Can't reach"}</span>
+        ${d.canManage ? `${s.connected ? '' : `<button class="btn" data-re="${s.id}">Try now</button>`}<button class="btn ${s.connected ? '' : 'pri'}" data-login="${s.id}">${s.connected ? 'Change login' : 'Fix login'}</button><button class="btn danger" data-rm="${s.id}">Remove</button>` : ''}</div>`).join('')}
+    </section>`;
+  const again = () => settingsDraw(w, true);
   const add = $('[data-add]', pane); if (add) add.onclick = () => { const dl = dialog(`<h2>Add a NAS share</h2><div data-n></div><div class="foot"><button class="btn pri" data-close>Done</button></div>`, { wide: true, onClose: again }); nasFlow($('[data-n]', dl.el)); };
   $$('[data-re]', pane).forEach((b) => b.onclick = () => busy(b, async () => { await POST(`/api/storage/shares/${b.dataset.re}/reconnect`); toast('Connected.'); again(); }));
   $$('[data-rm]', pane).forEach((b) => b.onclick = async () => { if (await confirmDlg('Remove this NAS share?', 'ZeroOS forgets the share. Nothing on the NAS is deleted.', 'Remove', true)) busy(b, async () => { await DEL(`/api/storage/shares/${b.dataset.rm}`); again(); }); });
   $$('[data-login]', pane).forEach((b) => b.onclick = () => { const s = d.shares.find((x) => x.id === +b.dataset.login);
-    const dl = dialog(`<h2>Change login for ${esc(s.name)}</h2><form class="col"><label class="f">NAS username<input type="text" name="u" value="${esc(s.username)}" autocomplete="off"></label><label class="f">NAS password<input type="password" name="p" autocomplete="off"></label><div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri">Save and connect</button></div></form>`);
+    const dl = dialog(`<h2>Change login for ${esc(s.name)}</h2><form class="col"><label class="f">NAS user name<input type="text" name="u" value="${esc(s.username)}" autocomplete="off"></label><label class="f">NAS password<input type="password" name="p" autocomplete="off"></label><div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri">Save and connect</button></div></form>`);
     $('form', dl.el).onsubmit = (e) => { e.preventDefault(); busy($('button.pri', dl.el), async () => { await PUT(`/api/storage/shares/${s.id}/login`, { username: e.target.u.value, password: e.target.p.value }); dl.close(); toast('Connected.'); again(); }); }; });
 }
 
 async function setSharing(w, pane) {
   const d = await GET('/api/sharing'), p = d.playit;
-  pane.innerHTML = `<div class="between"><div class="col" style="gap:.2em"><h1>Sharing online</h1><span class="muted">Reach your apps and game servers from outside your home, through playit.gg.</span></div>${p.linked && d.canPorts ? '<button class="btn pri" data-port>Share a port</button>' : ''}</div>
-    ${p.linked ? `<div class="box"><div class="row"><span class="badge ok">playit linked</span>${p.premium ? '<span class="badge prem">Premium</span>' : ''}<span class="badge ${p.agentRunning ? 'ok' : 'warn'}">${p.agentRunning ? 'Agent running' : 'Agent not running'}</span><span class="grow"></span><a href="https://playit.gg/account" target="_blank" rel="noopener">Open playit.gg</a>${d.canAccount ? '<button class="btn sm danger" data-unlink>Unlink</button>' : ''}</div>${p.problem ? `<div class="note warn">${esc(p.problem)}</div>` : ''}</div>`
-      : d.canAccount ? `<div class="box"><h3>Link playit</h3><span class="muted">playit.gg is a free service that gives your apps an address on the internet, without changing anything on your router.</span><div data-link></div></div>` : '<div class="note info">Sharing online isn\'t set up on this server yet. Ask the owner.</div>'}
-    ${p.linked && d.canRemote ? `<div class="box"><div class="between"><div class="col" style="gap:.1em"><h3>Reach ZeroOS from outside</h3><span class="muted">Open this desktop when you are away from home.</span></div><input type="checkbox" class="switch" data-remote ${d.remote.on ? 'checked' : ''} aria-label="Reach ZeroOS from outside"></div>
-      ${d.remote.on ? (d.remote.address ? `<div class="row" style="flex-wrap:nowrap"><code class="addr grow">${esc(d.remote.address)}</code><button class="btn sm" data-copy="${esc(d.remote.address)}">Copy</button></div><span class="muted">The first time, your browser warns that it doesn't know this site's certificate. That is expected: ZeroOS makes its own. Choose "Advanced" and continue. The connection is encrypted. Away from home, apps open in a new tab and need Share online turned on.</span>` : '<div class="row"><span class="spinner dark"></span><span class="muted">Getting its address from playit…</span></div>') : (d.twoStep ? '' : '<div class="note info">Turn on two-step sign-in for your account first. It protects ZeroOS once it can be reached from the internet. <button class="link" data-2fa>Go to Profile</button></div>')}</div>${d.remote.on || d.remote.secure ? secureBox({ secure: d.remote.secure, premium: p.premium, port: d.remote.webPort, what: 'ZeroOS itself', canSetUp: true }) : ''}${d.remote.secure && !d.remote.on ? '<div class="note info">This secure address is closed while "Reach ZeroOS from outside" is off.</div>' : ''}` : ''}
-    ${p.linked ? `<h2>Apps</h2>${tunnelList(d.tunnels.filter((t) => t.kind === 'app'), 'No app is shared online. Turn it on in an app\'s settings (right-click the app › Share online).')}
-    <h2>Shared ports</h2>${tunnelList(d.tunnels.filter((t) => t.kind === 'port'), 'For things without their own switch, like a game server made inside Pterodactyl.')}` : ''}`;
-  const again = () => { settingsDraw(w); refresh(); };
+  const apps = d.tunnels.filter((t) => t.kind === 'app'), ports = d.tunnels.filter((t) => t.kind === 'port');
+  const tunRow = (t) => `<div class="lrow">${t.kind === 'app' ? icon(t.storeId, t.name) : ''}<div class="lbl"><p>${esc(t.name)}</p><p>${t.secure ? esc(t.secure) + (t.address ? ' · ' : '') : ''}${t.id ? (t.address ? esc(t.address) : 'Getting its address…') : ''}${t.kind === 'port' ? ` · port ${t.localPort}` : ''}</p></div>
+    <span class="badge mute">${t.kind === 'port' ? (t.proto === 'both' ? 'Game · TCP + UDP' : 'Game · ' + esc(t.proto.toUpperCase())) : t.secure ? 'Secure web' : 'Web'}</span>
+    ${t.secure || t.address ? `<button class="btn" data-copy="${esc(t.secure || t.address)}">Copy</button>` : ''}${t.canRemove ? sw(`data-stop="${t.id}" data-kind="${t.kind}" data-app="${esc(t.appId || '')}"`, true, 'Share ' + t.name) : ''}</div>`;
+  pane.innerHTML = pageHead('Sharing online', 'Reach your apps from outside your home, through playit.gg.') + `
+    ${p.linked ? `<section class="card" style="flex-direction:row;align-items:center;flex-wrap:wrap"><span class="dot ${p.agentRunning ? '' : 'warn'}" style="width:.65em;height:.65em"></span><div class="lbl"><p>Connected to playit${p.premium ? ' · Premium' : ''}</p><p>${p.agentRunning ? 'The playit agent is running on this mini PC.' : 'The playit agent isn\'t running.'} <a href="https://playit.gg/account" target="_blank" rel="noopener">Open playit.gg</a></p></div>${d.canAccount ? '<button class="btn" data-unlink>Unlink</button>' : ''}</section>${p.problem ? `<div class="note warn">${esc(p.problem)}</div>` : ''}`
+      : d.canAccount ? `<section class="card"><h2>Link playit</h2><p class="muted">playit.gg is a free service that gives your apps an address on the internet, without changing anything on your router.</p><div data-link></div></section>` : '<div class="note info">Sharing online isn\'t set up on this server yet. Ask the owner.</div>'}
+    ${p.linked ? `<section class="group" aria-label="Shared apps"><div class="gh"><h2>Shared apps</h2></div>${apps.map(tunRow).join('') || '<div class="lrow"><p class="muted">No app is shared online. Turn it on on an app\'s page, under Share online.</p></div>'}</section>
+    <section class="group" aria-label="Shared ports"><div class="gh"><h2>Shared ports</h2>${d.canPorts ? '<button class="btn pri" data-port>Share a port</button>' : ''}</div>${ports.map(tunRow).join('') || '<div class="lrow"><p class="muted">For things without their own switch, like a game server made inside Pterodactyl.</p></div>'}</section>` : ''}
+    ${p.linked && d.canRemote ? `<section class="group" aria-label="ZeroOS itself">${lrow('Reach ZeroOS from outside', d.remote.on ? (d.remote.address ? `${esc(d.remote.address)} · the first time, your browser warns that it doesn't know this site's certificate. That is expected: ZeroOS makes its own. Choose "Advanced" and continue.` : 'Getting its address from playit…') : 'Open this page when you are away from home.', (d.remote.on && d.remote.address ? `<button class="btn" data-copy="${esc(d.remote.address)}">Copy</button>` : '') + sw('data-remote', d.remote.on, 'Reach ZeroOS from outside', !d.remote.on && !d.twoStep))}
+      ${!d.remote.on && !d.twoStep ? '<div class="lrow"><p class="muted" style="flex:1">Turn on two-step sign-in for your account first. It protects ZeroOS once it can be reached from the internet.</p><a class="btn" href="#/profile">Go to Profile</a></div>' : ''}</section>
+      ${d.remote.on || d.remote.secure ? secureBox({ secure: d.remote.secure, premium: p.premium, port: d.remote.webPort, what: 'ZeroOS itself', canSetUp: true }) : ''}${d.remote.secure && !d.remote.on ? '<div class="note info">This secure address is closed while "Reach ZeroOS from outside" is off.</div>' : ''}` : ''}`;
+  const again = () => { settingsDraw(w, true); refresh(); };
   const lk = $('[data-link]', pane); if (lk) playitLinkBox(lk, again);
   const un = $('[data-unlink]', pane); if (un) un.onclick = async () => { if (await confirmDlg('Unlink playit?', 'Everything stops being reachable from outside your home. Your tunnels stay on your playit account.', 'Unlink', true)) busy(un, async () => { await DEL('/api/sharing'); again(); }); };
   const rs = $('[data-remote]', pane); if (rs) rs.onchange = async () => { rs.disabled = true; try { await PUT('/api/sharing/remote', { on: rs.checked }); } catch (e) { oops(e); } again(); };
-  const tf = $('[data-2fa]', pane); if (tf) tf.onclick = () => w.go('profile');
   $$('[data-copy]', pane).forEach((b) => b.onclick = () => copyText(b.dataset.copy));
   secureWire(pane, again, async () => !!(await GET('/api/sharing')).remote.secure);
-  $$('[data-stop]', pane).forEach((b) => b.onclick = () => busy(b, async () => { await DEL('/api/sharing/tunnels/' + b.dataset.stop); again(); }));
+  $$('[data-stop]', pane).forEach((b) => b.onchange = async () => { b.disabled = true;
+    try { if (b.dataset.kind === 'app' && b.dataset.app) await PUT(`/api/apps/${b.dataset.app}/share`, { on: false }); else await DEL('/api/sharing/tunnels/' + b.dataset.stop); } catch (e) { oops(e); } again(); });
   const pb = $('[data-port]', pane); if (pb) pb.onclick = () => {
     const dl = dialog(`<h2>Share a port</h2><p class="muted">For things without their own switch, like a game server made in Pterodactyl. You'll find the port in that app.</p>
       <form class="col"><label class="f">Name<input type="text" name="n" placeholder="For example Minecraft · Survival" required></label><label class="f">Port on this mini PC<input type="number" name="p" min="1" max="65535" inputmode="numeric" required></label>
-      <fieldset style="border:0;margin:0;padding:0" class="col"><legend class="muted" style="font-weight:600;margin-bottom:.4em">Type</legend><div class="row"><label class="check"><input type="radio" name="t" value="tcp">TCP</label><label class="check"><input type="radio" name="t" value="udp">UDP</label><label class="check"><input type="radio" name="t" value="both" checked>Both</label></div><span class="muted">Not sure? Keep Both.</span></fieldset>
+      <fieldset style="border:0;margin:0;padding:0" class="col"><legend style="font-weight:600;margin-bottom:.4em;font-size:.93em">Type</legend><div class="row"><label class="check"><input type="radio" name="t" value="tcp">TCP</label><label class="check"><input type="radio" name="t" value="udp">UDP</label><label class="check"><input type="radio" name="t" value="both" checked>Both</label></div><span class="muted">Not sure? Keep Both.</span></fieldset>
       <div class="note bad hide" role="alert"></div><div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri">Share</button></div></form>`);
     $('form', dl.el).onsubmit = (e) => { e.preventDefault(); const f = e.target, note = $('.note', dl.el); note.classList.add('hide');
       busy($('button.pri', dl.el), async () => { try { await POST('/api/sharing/ports', { name: f.n.value, port: +f.p.value, proto: f.t.value }); dl.close(); again(); } catch (err) { note.textContent = err.message; note.classList.remove('hide'); } }); }; };
-  if (d.tunnels.some((t) => !t.address) || (d.remote.on && !d.remote.address)) setTimeout(() => { if (w.sec === 'sharing' && document.body.contains(pane) && !$('#layer').children.length) settingsDraw(w, true); }, 6000);
-}
-function tunnelList(list, emptyText) {
-  if (!list.length) return `<p class="muted">${emptyText}</p>`;
-  return `<div class="list">${list.map((t) => `<div class="lrow">${t.kind === 'app' ? icon(t.storeId, t.name) : ''}<strong style="flex:1 1 9em">${esc(t.name)}</strong>${t.kind === 'port' ? `<span class="muted">Port ${t.localPort} · ${esc(t.proto === 'both' ? 'TCP + UDP' : t.proto.toUpperCase())}</span>` : ''}
-    ${t.secure ? `<code class="addr" style="flex:1 1 22em">${esc(t.secure)}</code><button class="btn sm" data-copy="${esc(t.secure)}">Copy</button>` : ''}
-    ${t.id ? (t.address ? `<code class="addr" style="flex:1 1 22em">${esc(t.address)}</code><button class="btn sm" data-copy="${esc(t.address)}">Copy</button>` : '<span class="muted" style="flex:1 1 12em">Getting its address…</span>') : ''}${t.canRemove ? `<button class="btn sm" data-stop="${t.id}">Stop sharing</button>` : ''}</div>`).join('')}</div>`;
+  if (d.tunnels.some((t) => t.id && !t.address) || (d.remote.on && !d.remote.address)) setTimeout(() => { if (WINS.get(w.key) === w && !$('#layer').children.length) settingsDraw(w, true); }, 6000);
 }
 
 async function setBackups(w, pane) {
@@ -549,60 +691,77 @@ async function setBackups(w, pane) {
   const again = () => settingsDraw(w, true);
   const hours = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === p.hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
   const keeps = [3, 7, 14, 30].map((k) => `<option value="${k}" ${k === p.keep ? 'selected' : ''}>The newest ${k}</option>`).join('') + ([3, 7, 14, 30].includes(p.keep) ? '' : `<option value="${p.keep}" selected>The newest ${p.keep}</option>`);
-  pane.innerHTML = `<div class="between"><div class="col" style="gap:.2em"><h1>Backups</h1><span class="muted">Copies of your apps, so a broken app or a broken SSD doesn't cost you anything.</span></div>${ready && d.apps.length ? `<button class="btn pri" data-all ${p.running ? 'disabled' : ''}>${p.running ? 'Backing up…' : 'Back up everything now'}</button>` : ''}</div>
+  pane.innerHTML = pageHead('Backups', "Every app's data, copied to your NAS.", ready && d.apps.length ? `<button class="btn pri" data-all ${p.running ? 'disabled' : ''}>${p.running ? 'Backing up…' : 'Back up everything now'}</button>` : '') + `
     ${p.problem ? `<div class="note warn">${esc(p.problem)}</div>` : ''}
     ${p.running ? '<div class="note info"><span class="spinner dark"></span> Backups are being made. Each app stops for a moment while it is copied.</div>' : ''}
-    <div class="box"><div class="between"><div class="col" style="gap:.1em"><h3>Where backups go</h3>${p.set ? `<code class="addr">${esc(p.label)}</code>` : '<span class="muted">Not chosen yet. A folder on your NAS is the best place.</span>'}</div><div class="row">${p.set ? `<span class="badge ${p.connected ? 'ok' : 'warn'}">${p.connected ? 'Connected' : 'Not connected'}</span>` : ''}<button class="btn ${p.set ? 'sm' : 'pri'}" data-place>${p.set ? 'Change' : 'Choose folder'}</button></div></div>
-      ${p.set && p.onSsd ? '<span class="muted" style="color:var(--warn)">This folder is on the mini PC\'s own SSD. If the SSD breaks, these backups are lost with it. A NAS share is safer.</span>' : ''}
-      ${p.set && !p.connected ? '<span>ZeroOS can\'t reach this place right now, so no backups are made. It keeps trying.</span>' : ''}</div>
-    ${p.set ? `<div class="box"><h3>Automatic backups</h3><div class="row"><label class="f" style="min-width:11em">How often<select data-keep name="when"><option value="daily" ${p.when === 'daily' ? 'selected' : ''}>Every night</option><option value="weekly" ${p.when === 'weekly' ? 'selected' : ''}>Every Sunday</option><option value="off" ${p.when === 'off' ? 'selected' : ''}>Never</option></select></label>
-      <label class="f" style="min-width:8em">At<select data-keep name="hour">${hours}</select></label><label class="f" style="min-width:11em">Keep<select data-keep name="keep">${keeps}</select></label></div>
-      <span class="muted">Each app stops for a moment while it is copied, so pick a time when nobody uses them. Older automatic backups are deleted by themselves; backups made by hand stay.${p.last ? ' Last run: ' + fmtTime(p.last) + '.' : ''}</span></div>
-    <h2>Your apps</h2>${d.apps.length ? `<div class="list">${d.apps.map((x) => `<div class="lrow">${icon(x.storeId, x.name)}<span class="grow"><strong>${esc(x.name)}</strong><br><span class="muted">${x.count ? `${x.count} ${x.count === 1 ? 'backup' : 'backups'} · ${fmtBytes(x.size)} · newest ${fmtTime(x.last)}` : 'No backup yet'}${x.auto ? '' : ' · left out of automatic backups'}</span></span><button class="btn sm" data-app="${esc(x.id)}">Open</button></div>`).join('')}</div>` : '<p class="muted">No apps installed yet.</p>'}
-    ${d.gone.length ? `<h2>Apps that aren't installed</h2><p class="muted">Backups of apps that were removed, or that were on this mini PC before it was set up again. Bringing one back installs the app with everything in the backup.</p>
-      ${d.gone.map((g, gi) => `<div class="box"><div class="row" style="flex-wrap:nowrap">${icon(g.storeId, g.name)}<strong>${esc(g.name)}</strong></div><div class="list">${g.backups.map((x, i) => `<div class="lrow"><span class="grow"><strong>${fmtTime(x.at)}</strong><br><span class="muted">${fmtBytes(x.size)}${x.version && x.catalog !== 'custom' ? ' · version ' + esc(x.version) : ''}</span></span>${d.canInstall && ready ? `<button class="btn sm" data-back="${gi}:${i}">Bring back</button>` : ''}<button class="btn sm danger" data-gdel="${gi}:${i}">Delete</button></div>`).join('')}</div></div>`).join('')}` : ''}` : ''}
-    <p class="muted">A backup holds an app's own data from the SSD and its settings. Films, photos and other folders on your NAS aren't copied; they are on the NAS already. Users and ZeroOS's own settings aren't part of backups yet.</p>`;
+    <section class="group" aria-label="Backup settings">
+      ${lrow('Where', p.set ? esc(p.label) + (p.set && !p.connected ? ' · not connected right now, so no backups are made. ZeroOS keeps trying.' : '') + (p.set && p.onSsd ? ' · this folder is on the mini PC\'s own SSD. If the SSD breaks, these backups are lost with it. A NAS share is safer.' : '') : 'Not chosen yet. A folder on your NAS is the best place.', `${p.set ? `<span class="badge ${p.connected ? 'ok' : 'warn'}">${p.connected ? 'Connected' : 'Not connected'}</span>` : ''}<button class="btn ${p.set ? '' : 'pri'}" data-place>${p.set ? 'Change' : 'Choose folder'}</button>`)}
+      ${p.set ? `<div class="lrow"><div class="lbl"><p>When</p><p>Each app stops for a moment while it is copied, so pick a time when nobody uses them.${p.last ? ' Last run: ' + esc(fmtTime(p.last)) + '.' : ''}</p></div>
+        <label class="vh" for="bw">How often</label><select id="bw" data-keep name="when" style="width:auto"><option value="daily" ${p.when === 'daily' ? 'selected' : ''}>Every night</option><option value="weekly" ${p.when === 'weekly' ? 'selected' : ''}>Every Sunday</option><option value="off" ${p.when === 'off' ? 'selected' : ''}>Never</option></select>
+        <label class="vh" for="bh">At</label><select id="bh" data-keep name="hour" style="width:auto">${hours}</select></div>
+      <div class="lrow"><div class="lbl"><p>Keep</p><p>Older automatic backups are deleted by themselves; backups made by hand stay.</p></div><label class="vh" for="bk">Keep</label><select id="bk" data-keep name="keep" style="width:auto">${keeps}</select></div>` : ''}
+    </section>
+    ${p.set ? `<section class="group" aria-label="Apps"><div class="gh"><h2>Apps</h2></div>${d.apps.length ? d.apps.map((x) => `<div class="lrow">${icon(x.storeId, x.name)}<div class="lbl"><p>${esc(x.name)}</p><p>${x.count ? `Last backup: ${esc(fmtTime(x.last))} · ${x.count} ${x.count === 1 ? 'backup' : 'backups'} · ${fmtBytes(x.size)}` : 'No backup yet'}${x.auto ? '' : ' · left out of automatic backups'}</p></div>${x.count ? `<a class="btn" href="#/apps/${encodeURIComponent(x.id)}/backups">Restore</a>` : ''}${ready ? `<button class="btn" data-one="${esc(x.id)}">Back up now</button>` : ''}</div>`).join('') : '<div class="lrow"><p class="muted">No apps installed yet.</p></div>'}</section>
+    ${d.gone.length ? `<section class="group" aria-label="Apps that aren't installed"><div class="gh"><div class="lbl"><p>Apps that aren't installed</p><p>Backups of apps that were removed, or that were on this mini PC before it was set up again. Bringing one back installs the app with everything in the backup.</p></div></div>
+      ${d.gone.map((g, gi) => g.backups.map((x, i) => `<div class="lrow">${icon(g.storeId, g.name)}<div class="lbl"><p>${esc(g.name)}</p><p>${esc(fmtTime(x.at))} · ${fmtBytes(x.size)}${x.version && x.catalog !== 'custom' ? ' · version ' + esc(x.version) : ''}</p></div>${d.canInstall && ready ? `<button class="btn" data-back="${gi}:${i}">Bring back</button>` : ''}<button class="btn danger" data-gdel="${gi}:${i}">Delete</button></div>`).join('')).join('')}</section>` : ''}` : ''}
+    <p class="muted">A backup holds an app's own data from the SSD and its settings. Films, photos and other folders on your NAS aren't copied; they are on the NAS already. ZeroOS's own settings are copied every night on the mini PC; go back to them with <code>sudo zeroos revert</code>.</p>`;
   const save = (over) => PUT('/api/backups', Object.assign({ root: p.root, path: p.path, when: p.when, hour: p.hour, keep: p.keep }, over));
   $('[data-place]', pane).onclick = async () => { const f = await pickFolder('Where should backups go?', 'Choose a folder on your NAS. ZeroOS makes one folder per app inside it.'); if (!f) return;
     try { await save({ root: f.root, path: f.path === '/' ? '/ZeroOS backups' : f.path }); toast('Backups go to ' + f.label + (f.path === '/' ? ' / ZeroOS backups' : '') + '.'); } catch (e) { oops(e); } again(); };
   $$('select[name]', pane).forEach((sl) => sl.onchange = async () => { try { await save({ [sl.name]: sl.name === 'when' ? sl.value : +sl.value }); toast('Saved.'); } catch (e) { oops(e); } again(); });
   const all = $('[data-all]', pane); if (all) all.onclick = async () => { if (!await confirmDlg('Back up everything now?', 'Every app stops for a moment, one after the other, while it is copied. With big apps this can take a while.', 'Back up now')) return; busy(all, async () => { await POST('/api/backups/run'); toast('Backups are being made.'); again(); }); };
-  $$('[data-app]', pane).forEach((b) => b.onclick = () => openAppSettings(b.dataset.app, 'backups'));
+  $$('[data-one]', pane).forEach((b) => b.onclick = () => busy(b, async () => { const a = S.apps.find((x) => x.id === b.dataset.one) || d.apps.find((x) => x.id === b.dataset.one); const r = await POST(`/api/apps/${b.dataset.one}/backups`); refresh();
+    jobProgress(a, r.job, a.id, { title: 'Backing up ' + a.name, doing: 'backing up', okText: `The backup of ${a.name} is in ${p.label}.`, okToast: a.name + ' was backed up.', failToast: a.name + " wasn't backed up." }); }));
   const pick = (v) => { const [gi, i] = v.split(':').map(Number); return [d.gone[gi], d.gone[gi].backups[i]]; };
   $$('[data-back]', pane).forEach((b) => b.onclick = async () => { const [g, x] = pick(b.dataset.back);
-    if (!await confirmDlg(`Bring ${g.name} back?`, `${g.name} is installed again, with its data and settings from the backup of ${fmtTime(x.at)}.`, 'Bring it back')) return;
+    if (!await confirmDlg(`Bring ${esc(g.name)} back?`, `${esc(g.name)} is installed again, with its data and settings from the backup of ${fmtTime(x.at)}.`, 'Bring it back')) return;
     busy(b, async () => { const r = await POST(`/api/backups/${g.id}/${x.file}/install`); await refresh(); again();
-      jobProgress({ id: g.id, storeId: g.storeId, name: g.name }, r.job, r.appId, { title: 'Bringing ' + g.name + ' back', doing: 'working', okText: g.name + ' is back. It is on your desktop.', okToast: g.name + ' is back.', failToast: g.name + " couldn't be brought back.", open: true,
+      jobProgress({ id: g.id, storeId: g.storeId, name: g.name }, r.job, r.appId, { title: 'Bringing ' + g.name + ' back', doing: 'working', okText: g.name + ' is back. It is in Apps.', okToast: g.name + ' is back.', failToast: g.name + " couldn't be brought back.", open: true,
         onFail: (dl, foot) => { foot.insertAdjacentHTML('beforeend', '<button class="btn danger" data-rm>Remove it</button>'); $('[data-rm]', dl.el).onclick = async () => { await DEL(`/api/apps/${r.appId}?data=1`).catch(oops); dl.close(); refresh(); again(); }; } }); }); });
   $$('[data-gdel]', pane).forEach((b) => b.onclick = async () => { const [g, x] = pick(b.dataset.gdel);
-    if (await confirmDlg('Delete this backup?', `The backup of ${g.name} from ${fmtTime(x.at)} is deleted. This frees ${fmtBytes(x.size)}. ${g.name} isn't installed, so this copy may be the only one.`, 'Delete', true)) busy(b, async () => { await DEL(`/api/backups/${g.id}/${x.file}`); again(); }); });
+    if (await confirmDlg('Delete this backup?', `The backup of ${esc(g.name)} from ${fmtTime(x.at)} is deleted. This frees ${fmtBytes(x.size)}. ${esc(g.name)} isn't installed, so this copy may be the only one.`, 'Delete', true)) busy(b, async () => { await DEL(`/api/backups/${g.id}/${x.file}`); again(); }); });
 }
 
 async function setSystem(w, pane) {
   const s = await GET('/api/system');
-  const up = s.uptime > 86400 ? Math.floor(s.uptime / 86400) + ' days' : Math.floor(s.uptime / 3600) + ' hours';
-  pane.innerHTML = `<h1>System</h1>
-    <div class="cards"><div class="box"><div class="between"><span class="muted">CPU</span><strong>${Math.round(s.cpu)}%</strong></div><div class="meter"><span style="width:${Math.round(s.cpu)}%"></span></div><span class="muted">${esc(s.cpuModel)} · ${s.cores} threads</span></div>
-    <div class="box"><div class="between"><span class="muted">Memory</span><strong>${fmtBytes(s.memUsed)} of ${fmtBytes(s.memTotal)}</strong></div><div class="meter"><span style="width:${pct(s.memUsed, s.memTotal)}%"></span></div></div>
-    <div class="box"><div class="between"><span class="muted">SSD</span><strong>${fmtBytes(s.ssd.free)} free</strong></div><div class="meter"><span style="width:${pct(s.ssd.used, s.ssd.total)}%"></span></div></div></div>
-    <div class="box"><h3>About</h3><span>ZeroOS ${esc(s.version)} on <strong>${esc(s.hostname)}</strong>, running for ${up}.</span><span>Web address at home: ${s.addresses.map((a) => `<a href="${esc(a)}">${esc(a)}</a>`).join(' or ')}</span><span>Graphics chip for apps: ${s.gpu ? 'available' : 'not found'}</span><span class="muted">To update ZeroOS, run <code>sudo zeroos update</code> on the mini PC. Apps keep running while it updates. To go back to the version before, or to earlier settings: <code>sudo zeroos revert</code>.</span></div>
-    <div class="box"><div class="between"><div class="col" style="gap:.1em"><h3>Apps on the home network</h3><span class="muted">Each app also gets an address of its own from your router, so phones, TVs and other devices at home can find it, like any device on the network.</span></div>${can('system.manage') ? `<input type="checkbox" class="switch" data-lan ${s.lan.on ? 'checked' : ''} aria-label="Give apps their own address on the home network">` : ''}</div>
-      ${s.lan.on && !s.lan.ready && s.lan.why ? `<div class="note warn">${esc(s.lan.why)}</div>` : ''}${s.lan.on && s.lan.ready ? `<span class="muted">Through the network connection ${esc(s.lan.iface)}. Each app shows up in your router under its own name.</span>` : ''}</div>
-    ${can('store.repos') ? `<div class="box"><div class="between"><div class="col" style="gap:.1em"><h3>Store catalog</h3><span class="muted">Refreshed by itself every day.</span></div><button class="btn sm" data-sync>Refresh now</button></div></div>` : ''}`;
+  const up = s.uptime >= 172800 ? Math.floor(s.uptime / 86400) + ' days' : s.uptime >= 7200 ? Math.floor(s.uptime / 3600) + ' hours' : s.uptime >= 120 ? Math.floor(s.uptime / 60) + ' minutes' : 'a minute';
+  pane.innerHTML = pageHead('System', `${esc(s.hostname)} · ZeroOS ${esc(s.version)}`) + `
+    <section class="card" style="flex-direction:row;align-items:center;flex-wrap:wrap"><div class="lbl"><p>ZeroOS ${esc(s.version)}</p><p>To update, run <code>sudo zeroos update</code> on the mini PC. Your apps keep running while it updates. To go back to the version before, or to earlier settings: <code>sudo zeroos revert</code>.</p></div></section>
+    <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(24em,100%),1fr))">
+      <section class="group" aria-label="This mini PC"><div class="gh"><h2>This mini PC</h2></div>
+        ${lrow('Processor', `${esc(s.cpuModel || 'Unknown')} · ${s.cores} threads`, `<div style="width:8em" title="${Math.round(s.cpu)}% in use"><div class="meter"><span style="width:${Math.round(s.cpu)}%"></span></div></div><span class="muted" style="width:3em">${Math.round(s.cpu)}%</span>`)}
+        ${lrow('Memory', `${fmtBytes(s.memUsed)} of ${fmtBytes(s.memTotal)} in use`, `<div style="width:8em"><div class="meter"><span style="width:${pct(s.memUsed, s.memTotal)}%"></span></div></div><span class="muted" style="width:3em">${pct(s.memUsed, s.memTotal)}%</span>`)}
+        ${lrow('Graphics', s.gpu ? 'A graphics chip apps can use, for faster video' : 'No graphics chip found for apps')}
+        ${lrow('System', `${esc(s.os || 'Linux')} · running for ${up}`)}
+      </section>
+      <section class="group" aria-label="Network"><div class="gh"><h2>Network</h2></div>
+        ${lrow('Apps get their own home address', s.lan.on && s.lan.ready ? `TVs and phones find apps by themselves. Through the network connection ${esc(s.lan.iface)}.` : s.lan.on && s.lan.why ? esc(s.lan.why) : 'TVs and phones find apps by themselves. Needs the mini PC on a cable to the router.', can('system.manage') ? sw('data-lan', s.lan.on, 'Apps get their own home address') : '')}
+        ${lrow('Name on the network', s.addresses.map((a) => `<a href="${esc(a)}">${esc(a.replace(/^https?:\/\//, ''))}</a>`).join(' or '))}
+      </section>
+    </div>
+    <section class="group" aria-label="More">
+      ${can('system.manage') ? lrow('Restart or shut down', 'The apps stop safely first.', '<button class="btn" data-pw="restart">Restart</button><button class="btn" data-pw="shutdown">Shut down</button>') : ''}
+      ${lrow('Activity', 'What has been done on this server, and by whom.', '<a class="btn" href="#/activity">Open</a>')}
+      ${can('store.repos') ? lrow('Store catalog', 'Refreshed by itself every day.', '<button class="btn" data-sync>Refresh now</button>') : ''}
+    </section>`;
   const sy = $('[data-sync]', pane); if (sy) sy.onclick = () => busy(sy, async () => { const r = await POST('/api/store/sync'); toast(`The store has ${r.total} apps.`); });
   const ln = $('[data-lan]', pane); if (ln) ln.onchange = async () => { try { await PUT('/api/system/lan', { on: ln.checked }); toast(ln.checked ? 'Apps get their own address. Running apps restart for it.' : 'Apps are taken off the home network. Running apps restart for it.'); settingsDraw(w, true); } catch (e) { ln.checked = !ln.checked; oops(e); } };
+  $$('[data-pw]', pane).forEach((b) => b.onclick = async () => { const rs = b.dataset.pw === 'restart';
+    if (!await confirmDlg(rs ? 'Restart the mini PC?' : 'Shut down the mini PC?', rs ? 'Every app stops and starts again by itself. This page comes back in a minute or two.' : 'Every app stops. To start it again, press the power button on the mini PC.', rs ? 'Restart' : 'Shut down', true)) return;
+    busy(b, async () => { await POST('/api/system/power', { action: b.dataset.pw }); toast(rs ? 'Restarting. This page comes back by itself.' : 'Shutting down.'); }); });
 }
-async function setActivity(w, pane) { pane.innerHTML = `<h1>Activity</h1><p class="muted">${can('system.view') ? 'Everything that was done on this server.' : 'What you have done on this server.'}</p>${await activityHTML()}`; }
+async function setActivity(w, pane) { pane.innerHTML = pageHead('Activity', can('system.view') ? 'Everything that was done on this server.' : 'What you have done on this server.') + await activityHTML(); }
 
 async function setProfile(w, pane) {
   const [sessions] = await Promise.all([GET('/api/me/sessions')]);
   const u = S.user;
-  pane.innerHTML = `<div class="row" style="flex-wrap:nowrap"><span class="av" style="font-size:1.3em">${esc(u.username[0].toUpperCase())}</span><div class="col" style="gap:.1em"><h1>${esc(u.username)}</h1><span class="muted">${esc(u.role || 'No role')}</span></div></div>
-    <form class="box" data-pw><h3>Change password</h3><label class="f">Current password<input type="password" name="o" autocomplete="current-password" required></label><label class="f">New password<input type="password" name="n" autocomplete="new-password" minlength="8" required></label><div class="note bad hide" role="alert"></div><div><button class="btn">Change password</button></div></form>
-    <div class="box"><div class="between"><div class="col" style="gap:.1em"><h3>Two-step sign-in</h3><span class="muted">Asks for a code from an authenticator app on your phone when you sign in.</span></div>${u.totp ? '<button class="btn sm danger" data-toff>Turn off</button>' : '<button class="btn sm" data-ton>Turn on</button>'}</div>${u.totp ? '<span class="badge ok" style="align-self:flex-start">On</span>' : ''}</div>
-    <div class="box"><h3>Where you're signed in</h3>${sessions.map((s) => `<div class="between"><span>${esc(deviceName(s.agent))} <span class="muted">· since ${fmtTime(s.created)}</span></span>${s.current ? '<span class="badge info">This device</span>' : `<button class="btn sm" data-end="${esc(s.id)}">Sign out</button>`}</div>`).join('')}</div>`;
+  pane.innerHTML = `<div class="head"><span class="av" style="font-size:1.5em">${esc(u.username[0].toUpperCase())}</span><div class="t"><h1>${esc(u.username)}</h1><p class="muted">${esc(u.isOwner ? 'Owner' : u.role || 'No role')}</p></div><button class="btn" data-out>Sign out</button></div>
+    <form class="card" data-pw style="max-width:38em"><h2>Change password</h2><label class="f">Current password<input type="password" name="o" autocomplete="current-password" required></label><label class="f">New password<input type="password" name="n" autocomplete="new-password" minlength="8" required></label><div class="note bad hide" role="alert"></div><div><button class="btn pri">Change password</button></div></form>
+    <section class="group">${lrow('Two-step sign-in', 'Asks for a code from an authenticator app on your phone when you sign in.', (u.totp ? '<span class="badge ok">On</span><button class="btn danger" data-toff>Turn off</button>' : '<button class="btn" data-ton>Turn on</button>'))}</section>
+    <section class="group"><div class="gh"><h2>Where you're signed in</h2></div>${sessions.map((s) => lrow(esc(deviceName(s.agent)), 'Since ' + esc(fmtTime(s.created)), s.current ? '<span class="badge info">This device</span>' : `<button class="btn" data-end="${esc(s.id)}">Sign out</button>`)).join('')}</section>`;
   const f = $('[data-pw]', pane);
   f.onsubmit = (e) => { e.preventDefault(); const note = $('.note', f); note.classList.add('hide'); busy($('button', f), async () => { try { await PUT('/api/me/password', { old: f.o.value, new: f.n.value }); f.reset(); toast('Password changed. Other devices were signed out.'); settingsDraw(w); } catch (err) { note.textContent = err.message; note.classList.remove('hide'); } }); };
+  $('[data-out]', pane).onclick = async () => { await POST('/api/logout').catch(() => 0); S.user = null; location.hash = ''; boot(); };
   $$('[data-end]', pane).forEach((b) => b.onclick = () => busy(b, async () => { await DEL('/api/me/sessions/' + b.dataset.end); settingsDraw(w); }));
   const reload = async () => { S.user = await GET('/api/me'); settingsDraw(w); };
   const off = $('[data-toff]', pane); if (off) off.onclick = async () => { if (await confirmDlg('Turn off two-step sign-in?', 'You will only need your password to sign in.', 'Turn off', true)) { await DEL('/api/me/totp').catch(oops); reload(); } };
@@ -618,52 +777,54 @@ async function setUsers(w, pane) {
   const [users, roles, perms] = await Promise.all([GET('/api/users'), GET('/api/roles'), GET('/api/perms')]);
   if (w.view === 'roles') return rolesView(w, pane, roles, perms);
   const cur = users.find((u) => u.id === w.uid) || users[0]; w.uid = cur.id;
-  pane.style.padding = '0'; pane.style.flexDirection = 'row'; pane.style.gap = '0'; pane.classList.add('split');
-  const restore = () => { pane.style.padding = pane.style.flexDirection = pane.style.gap = ''; pane.classList.remove('split'); };
-  const oldGo = w.go; w.go = (s) => { restore(); w.go = oldGo; w.view = null; oldGo(s); };
-  pane.innerHTML = `<div style="flex:1 1 13em;max-width:100%;border-right:1px solid var(--line);padding:.8em .6em;overflow-y:auto" class="col" data-ul></div><div class="col" style="flex:999 1 24em;min-width:0;padding:var(--pad);overflow-y:auto;gap:1.1em" data-ud></div>`;
-  const ul = $('[data-ul]', pane), ud = $('[data-ud]', pane);
-  ul.innerHTML = `<div class="between" style="padding:0 .4em"><h3>Users</h3><button class="btn sm" data-add>Add</button></div>${users.map((u) => `<button class="urow ${u.id === cur.id ? 'on' : ''}" data-u="${u.id}"><span class="av" style="background:${colorOf(u.username)};color:#fff">${esc(u.username[0].toUpperCase())}</span><span class="col" style="gap:0"><strong>${esc(u.username)}</strong><span class="muted">${esc(u.role || 'No role')}</span></span></button>`).join('')}${can('roles.manage') ? '<button class="link" data-roles style="padding:.6em .4em;text-align:left">Edit roles</button>' : ''}`;
-  const again = () => { restore(); w.go = oldGo; settingsDraw(w); };
-  $$('[data-u]', ul).forEach((b) => b.onclick = () => { w.uid = +b.dataset.u; again(); });
-  const rb = $('[data-roles]', ul); if (rb) rb.onclick = () => { w.view = 'roles'; again(); };
-  $('[data-add]', ul).onclick = () => {
-    const dl = dialog(`<h2>Add a user</h2><form class="col"><label class="f">Username<input type="text" name="u" autocomplete="off" required></label><label class="f">Password<input type="password" name="p" autocomplete="new-password" minlength="8" required><span class="muted" style="font-weight:400">Tell them this password. They can change it under Settings › Profile.</span></label>
-      <label class="f">Role<select name="r">${roles.map((r) => `<option value="${r.id}" ${r.name === 'Member' ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label><div class="note bad hide" role="alert"></div><div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri">Add user</button></div></form>`);
-    $('form', dl.el).onsubmit = (e) => { e.preventDefault(); const f = e.target, note = $('.note', dl.el); note.classList.add('hide');
-      busy($('button.pri', dl.el), async () => { try { const r = await POST('/api/users', { username: f.u.value.trim(), password: f.p.value, roleId: +f.r.value }); w.uid = r.id; dl.close(); again(); } catch (err) { note.textContent = err.message; note.classList.remove('hide'); } }); }; };
-  // detail
+  const again = () => settingsDraw(w, true);
   const ua = await GET(`/api/users/${cur.id}/apps`);
-  const role = roles.find((r) => r.id === cur.roleId);
   const cols = perms.app.filter((p) => ['app.open', 'app.power', 'app.settings', 'app.share'].includes(p.name));
   const short = { 'app.open': 'Open', 'app.power': 'Start/stop', 'app.settings': 'Settings', 'app.share': 'Share online' };
   const mine = ua.apps.filter((a) => a.perms.length), others = ua.apps.filter((a) => !a.perms.length);
-  ud.innerHTML = `<div class="between"><div class="row" style="flex-wrap:nowrap"><span class="av" style="font-size:1.3em;background:${colorOf(cur.username)};color:#fff">${esc(cur.username[0].toUpperCase())}</span><div class="col" style="gap:.1em"><h1>${esc(cur.username)}</h1><span class="muted">${esc(cur.role || 'No role')} · last seen ${fmtTime(cur.lastSeen)}</span></div></div>
-      <div class="row"><button class="btn sm" data-pw>Reset password</button>${cur.isOwner || cur.id === S.user.id ? '' : '<button class="btn sm danger" data-del>Delete</button>'}</div></div>
-    ${cur.isOwner ? '<div class="note info">The owner can always do everything, and sees every app.</div>' : `
-    <label class="f" style="max-width:16em">Role<select data-role>${roles.map((r) => `<option value="${r.id}" ${r.id === cur.roleId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
-    <div class="col"><div class="between"><h2>Apps on ${esc(cur.username)}'s desktop</h2>${!ua.locked && others.length ? '<button class="btn sm" data-addapp>Add an app</button>' : ''}</div>
-      ${ua.locked ? '<p class="muted">This role sees and manages every app.</p>' : mine.length ? `<div class="tablebox"><table><thead><tr><th scope="col">App</th>${cols.map((p) => `<th scope="col">${short[p.name]}</th>`).join('')}<th scope="col"><span class="muted">Remove</span></th></tr></thead><tbody>
-      ${mine.map((a) => `<tr><td><div class="row" style="flex-wrap:nowrap;gap:.5em">${icon(a.storeId, a.name, '1.8em')}<strong>${esc(a.name)}</strong></div></td>${cols.map((p) => `<td><input type="checkbox" data-a="${esc(a.id)}" data-p="${p.name}" ${a.perms.includes(p.name) ? 'checked' : ''} aria-label="${esc(a.name)}: ${short[p.name]}"></td>`).join('')}<td><button class="link" data-take="${esc(a.id)}" aria-label="Take ${esc(a.name)} off their desktop">✕</button></td></tr>`).join('')}</tbody></table></div>` : `<p class="muted">${esc(cur.username)} has no apps yet. ${others.length ? 'Add one to put it on their desktop.' : 'Install an app first.'}</p>`}</div>
-    <div class="row" style="align-items:flex-start;gap:1.5em"><div class="col" style="flex:1 1 15em;gap:.1em"><h2 style="margin-bottom:.3em">Whole server</h2>${perms.global.map((p) => `<label class="check"><input type="checkbox" data-g="${p.name}" ${cur.perms.includes(p.name) ? 'checked' : ''} ${S.user.perms.includes(p.name) ? '' : 'disabled'}>${esc(p.label)}</label>`).join('')}</div>
-      <div class="col" style="flex:1 1 13em"><h2>Limits</h2><label class="f">Apps they can install<input type="number" min="0" data-qa value="${cur.quotaApps}"></label><label class="f">Online shares they can make<input type="number" min="0" data-qt value="${cur.quotaTunnels}"></label><span class="muted">0 means no limit for installing, and no sharing of ports unless ticked on the left.</span></div></div>
-    <div class="row" style="justify-content:flex-end;border-top:1px solid #F0F1F3;padding-top:1em"><button class="btn pri" data-save>Save</button></div>`}`;
-  $('[data-pw]', ud).onclick = () => { const dl = dialog(`<h2>Reset password for ${esc(cur.username)}</h2><form class="col"><label class="f">New password<input type="password" name="p" autocomplete="new-password" minlength="8" required></label><p class="muted">They are signed out everywhere and use this password next time.</p><div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri">Set password</button></div></form>`);
+  const roleOf = (u) => u.isOwner ? 'Owner' : u.role || 'No role';
+  pane.innerHTML = pageHead('Users', 'Who can sign in, and what each person may do.', `${can('roles.manage') ? '<button class="btn" data-roles>Edit roles</button>' : ''}<button class="btn pri" data-add>Add a user</button>`) + `
+    <div class="sub2">
+      <section class="group" aria-label="People" style="flex:1 1 15em;max-width:22em">${users.map((u) => `<button class="urow ${u.id === cur.id ? 'on' : ''}" data-u="${u.id}" ${u.id === cur.id ? 'aria-current="true"' : ''}><span class="av" style="background:${colorOf(u.username)}">${esc(u.username[0].toUpperCase())}</span><span class="lbl" style="min-width:0"><strong>${esc(u.username)}</strong><span class="sub" style="display:block">${esc(roleOf(u))}${u.totp ? ' · two-step sign-in on' : ''}</span></span></button>`).join('')}</section>
+      <div class="pane" data-ud>
+        <section class="card" style="flex-direction:row;align-items:center;flex-wrap:wrap"><span class="av" style="width:3.1em;height:3.1em;font-size:1.15em;background:${colorOf(cur.username)}">${esc(cur.username[0].toUpperCase())}</span><div class="lbl"><h2 style="font-size:1.4em">${esc(cur.username)}</h2><p class="muted">${esc(roleOf(cur))} · last seen ${esc(fmtTime(cur.lastSeen))}</p></div><button class="btn" data-pw>Reset password</button>${cur.isOwner || cur.id === S.user.id ? '' : '<button class="btn danger" data-del>Remove</button>'}</section>
+        ${cur.isOwner ? '<div class="note info">The owner can always do everything, and sees every app.</div>' : `
+        <section class="group" aria-label="Role">${lrow('Role', 'A role is a saved set of permissions. Changing the role starts from that role\'s permissions.', `<label class="vh" for="ur">Role</label><select id="ur" data-role style="width:auto">${roles.map((r) => `<option value="${r.id}" ${r.id === cur.roleId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`)}</section>
+        <section class="group" aria-label="What ${esc(cur.username)} may do"><div class="gh"><h2>What ${esc(cur.username)} may do</h2></div>
+          ${perms.global.map((p) => lrow(esc(p.label), '', sw(`data-g="${p.name}"`, cur.perms.includes(p.name), p.label, !S.user.perms.includes(p.name)))).join('')}</section>
+        <section class="group" aria-label="Apps"><div class="gh"><h2>Apps on ${esc(cur.username)}'s home</h2>${!ua.locked && others.length ? '<button class="btn" data-addapp>Add an app</button>' : ''}</div>
+          ${ua.locked ? '<div class="lrow"><p class="muted">This role sees and manages every app.</p></div>' : mine.length ? `<div style="overflow-x:auto"><table><thead><tr><th scope="col">App</th>${cols.map((p) => `<th scope="col">${short[p.name]}</th>`).join('')}<th scope="col"><span class="vh">Remove</span></th></tr></thead><tbody>
+          ${mine.map((a) => `<tr><td><div class="row" style="flex-wrap:nowrap;gap:.6em">${icon(a.storeId, a.name, '2em')}<strong>${esc(a.name)}</strong></div></td>${cols.map((p) => `<td><input type="checkbox" data-a="${esc(a.id)}" data-p="${p.name}" ${a.perms.includes(p.name) ? 'checked' : ''} aria-label="${esc(a.name)}: ${short[p.name]}"></td>`).join('')}<td><button class="btn sm" data-take="${esc(a.id)}" aria-label="Take ${esc(a.name)} away from ${esc(cur.username)}">Take away</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="lrow"><p class="muted">${esc(cur.username)} has no apps yet. ${others.length ? 'Add one to put it on their home.' : 'Install an app first.'}</p></div>`}</section>
+        <section class="group" aria-label="Limits"><div class="gh"><h2>Limits</h2></div>
+          ${lrow('Apps they can install', '0 means no limit.', `<label class="vh" for="uqa">Apps they can install</label><input id="uqa" type="number" min="0" data-qa value="${cur.quotaApps}" style="width:6em">`)}
+          ${lrow('Online shares they can make', '0 means none, unless sharing ports is switched on above.', `<label class="vh" for="uqt">Online shares they can make</label><input id="uqt" type="number" min="0" data-qt value="${cur.quotaTunnels}" style="width:6em">`)}</section>`}
+      </div></div>`;
+  $$('[data-u]', pane).forEach((b) => b.onclick = () => { w.uid = +b.dataset.u; settingsDraw(w, true); });
+  const rb = $('[data-roles]', pane); if (rb) rb.onclick = () => { w.view = 'roles'; settingsDraw(w); };
+  $('[data-add]', pane).onclick = () => {
+    const dl = dialog(`<h2>Add a user</h2><form class="col"><label class="f">User name<input type="text" name="u" autocomplete="off" required></label><label class="f">Password<input type="password" name="p" autocomplete="new-password" minlength="8" required><span class="muted" style="font-weight:400">Tell them this password. They can change it under Profile.</span></label>
+      <label class="f">Role<select name="r">${roles.map((r) => `<option value="${r.id}" ${r.name === 'Member' ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label><div class="note bad hide" role="alert"></div><div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri">Add user</button></div></form>`);
+    $('form', dl.el).onsubmit = (e) => { e.preventDefault(); const f = e.target, note = $('.note', dl.el); note.classList.add('hide');
+      busy($('button.pri', dl.el), async () => { try { const r = await POST('/api/users', { username: f.u.value.trim(), password: f.p.value, roleId: +f.r.value }); w.uid = r.id; dl.close(); again(); } catch (err) { note.textContent = err.message; note.classList.remove('hide'); } }); }; };
+  $('[data-pw]', pane).onclick = () => { const dl = dialog(`<h2>Reset password for ${esc(cur.username)}</h2><form class="col"><label class="f">New password<input type="password" name="p" autocomplete="new-password" minlength="8" required></label><p class="muted">They are signed out everywhere and use this password next time.</p><div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri">Set password</button></div></form>`);
     $('form', dl.el).onsubmit = (e) => { e.preventDefault(); busy($('button.pri', dl.el), async () => { await PUT(`/api/users/${cur.id}/password`, { password: e.target.p.value }); dl.close(); toast('Password set.'); }); }; };
-  const del = $('[data-del]', ud); if (del) del.onclick = async () => { if (await confirmDlg(`Delete ${cur.username}?`, 'They can no longer sign in. Apps they installed stay.', 'Delete', true)) busy(del, async () => { await DEL('/api/users/' + cur.id); w.uid = null; again(); }); };
+  const del = $('[data-del]', pane); if (del) del.onclick = async () => { if (await confirmDlg(`Remove ${esc(cur.username)}?`, 'They can no longer sign in. Apps they installed stay.', 'Remove', true)) busy(del, async () => { await DEL('/api/users/' + cur.id); w.uid = null; again(); }); };
   if (cur.isOwner) return;
-  const saveApps = async () => { const map = {}; mine.forEach((a) => map[a.id] = ['app.view', ...$$(`input[data-a="${CSS.escape(a.id)}"]:checked`, ud).map((x) => x.dataset.p)]); await PUT(`/api/users/${cur.id}/apps`, map); };
-  $$('input[data-a]', ud).forEach((c) => c.onchange = () => saveApps().catch((e) => { c.checked = !c.checked; oops(e); }));
-  $$('[data-take]', ud).forEach((b) => b.onclick = async () => { try { await PUT(`/api/users/${cur.id}/apps`, { [b.dataset.take]: [] }); again(); } catch (e) { oops(e); } });
-  const aa = $('[data-addapp]', ud); if (aa) aa.onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, others.map((a) => ({ label: a.name, run: async () => { try { await PUT(`/api/users/${cur.id}/apps`, { [a.id]: ['app.view', 'app.open'] }); again(); } catch (err) { oops(err); } } }))); };
-  $('[data-save]', ud).onclick = (e) => busy(e.currentTarget, async () => {
-    const roleId = +$('[data-role]', ud).value, r = roles.find((x) => x.id === roleId), rp = r ? r.perms : [];
-    const checked = $$('input[data-g]:checked', ud).map((x) => x.dataset.g);
-    // when the role changes, start from the new role's own permissions
-    const body = roleId !== cur.roleId ? { extraPerms: [], removedPerms: [] } : { extraPerms: checked.filter((p) => !rp.includes(p)), removedPerms: rp.filter((p) => !checked.includes(p)) };
-    await PUT('/api/users/' + cur.id, { username: cur.username, roleId, ...body, quotaApps: +$('[data-qa]', ud).value || 0, quotaTunnels: +$('[data-qt]', ud).value || 0 });
-    toast('Saved.'); again();
-  });
+  // Every change saves at once.
+  const save = async (roleChanged) => {
+    const roleId = +$('[data-role]', pane).value, r = roles.find((x) => x.id === roleId), rp = r ? r.perms : [];
+    const checked = $$('input[data-g]:checked', pane).map((x) => x.dataset.g);
+    const body = roleChanged ? { extraPerms: [], removedPerms: [] } : { extraPerms: checked.filter((p) => !rp.includes(p)), removedPerms: rp.filter((p) => !checked.includes(p)) };
+    await PUT('/api/users/' + cur.id, { username: cur.username, roleId, ...body, quotaApps: +$('[data-qa]', pane).value || 0, quotaTunnels: +$('[data-qt]', pane).value || 0 });
+    toast('Saved.');
+  };
+  $('[data-role]', pane).onchange = () => save(true).then(again, (e) => { oops(e); again(); });
+  $$('input[data-g]', pane).forEach((c) => c.onchange = () => save(false).catch((e) => { c.checked = !c.checked; oops(e); }));
+  $$('[data-qa],[data-qt]', pane).forEach((i) => i.onchange = () => { i.defaultValue = i.value; save(false).catch(oops); });
+  const saveApps = async () => { const map = {}; mine.forEach((a) => map[a.id] = ['app.view', ...$$(`input[data-a="${CSS.escape(a.id)}"]:checked`, pane).map((x) => x.dataset.p)]); await PUT(`/api/users/${cur.id}/apps`, map); };
+  $$('input[data-a]', pane).forEach((c) => c.onchange = () => saveApps().then(() => { c.defaultChecked = c.checked; }, (e) => { c.checked = !c.checked; oops(e); }));
+  $$('[data-take]', pane).forEach((b) => b.onclick = async () => { try { await PUT(`/api/users/${cur.id}/apps`, { [b.dataset.take]: [] }); again(); } catch (e) { oops(e); } });
+  const aa = $('[data-addapp]', pane); if (aa) aa.onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, others.map((a) => ({ label: a.name, run: async () => { try { await PUT(`/api/users/${cur.id}/apps`, { [a.id]: ['app.view', 'app.open'] }); again(); } catch (err) { oops(err); } } }))); };
 }
 function rolesView(w, pane, roles, perms) {
   const back = () => { w.view = null; settingsDraw(w); };

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -726,6 +727,29 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	ready, iface, why := s.Apps.LANStatus()
 	snap["lan"] = map[string]any{"on": s.Apps.LANOn(), "ready": ready, "iface": iface, "why": why}
 	ok(w, snap)
+}
+
+// systemPower restarts or shuts down the mini PC. Apps stop the normal way
+// first, because the system stops Docker before it powers off.
+func (s *Server) systemPower(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	cmd := map[string]string{"restart": "reboot", "shutdown": "poweroff"}[in.Action]
+	if cmd == "" {
+		fail(w, 400, "Restart or shut down?")
+		return
+	}
+	s.log(r, map[string]string{"restart": "restarted the mini PC", "shutdown": "shut down the mini PC"}[in.Action], "", "", true, "")
+	ok(w, map[string]bool{"ok": true})
+	go func() {
+		time.Sleep(time.Second) // let the answer reach the browser first
+		_ = exec.Command("systemctl", cmd).Run()
+	}()
 }
 
 // systemLAN turns the apps' own addresses on the home network on or off.

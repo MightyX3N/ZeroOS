@@ -582,7 +582,10 @@ func (m *Manager) renewLeases() {
 }
 
 // wantsLAN tells whether the app has a part that would join the home network.
-func (m *Manager) wantsLAN(a *App) bool {
+func (m *Manager) wantsLAN(a *App) bool { return !a.Settings.NoLAN && m.canLAN(a) }
+
+// canLAN tells whether the app has a part that could join the home network at all.
+func (m *Manager) canLAN(a *App) bool {
 	plan, err := loadCompose(m.recipeDir(a.ID))
 	if err != nil {
 		return false

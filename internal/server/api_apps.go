@@ -125,10 +125,11 @@ func (s *Server) storeList(w http.ResponseWriter, r *http.Request) {
 		Verified  bool     `json:"verified"`
 		Cats      []string `json:"categories"`
 		Installed string   `json:"installed,omitempty"`
+		Catalog   string   `json:"catalog"`
 	}
 	items := make([]item, 0, len(list))
 	for _, a := range list {
-		items = append(items, item{a.ID, a.Name, a.ShortDesc, a.Verified, a.Categories, installed[a.ID]})
+		items = append(items, item{a.ID, a.Name, a.ShortDesc, a.Verified, a.Categories, installed[a.ID], a.Catalog})
 	}
 	ok(w, map[string]any{"apps": items, "categories": s.Cat.Categories(), "total": s.Cat.Count(), "synced": s.C.Setting("store_synced"), "loading": !s.Cat.Downloaded()})
 }
@@ -269,6 +270,12 @@ func (s *Server) appDetail(w http.ResponseWriter, r *http.Request) {
 		"version": a.Settings.Version, "update": s.Apps.UpdateFor(a), "undo": s.Apps.UndoFor(a), "undoDays": apps.UndoDays,
 		"custom": a.Catalog == "custom", "canCompose": a.Catalog == "custom" && u.Can("apps.custom") && s.Auth.CanApp(u, a.ID, "app.settings"),
 	}
+	lanReady, _, lanWhy := s.Apps.LANStatus()
+	lan := map[string]any{"system": s.Apps.LANOn(), "ready": lanReady, "why": lanWhy, "can": s.Apps.CanLAN(a), "on": !a.Settings.NoLAN, "ip": ""}
+	if a.Settings.LAN != nil {
+		lan["ip"] = a.Settings.LAN.IP
+	}
+	out["lan"] = lan
 	if inStore {
 		out["store"] = map[string]any{"shortDesc": sa.ShortDesc, "version": sa.Version, "website": sa.Website, "verified": sa.Verified}
 	}
@@ -374,6 +381,37 @@ func (s *Server) appGPU(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) appLAN(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		On bool `json:"on"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	err := s.Apps.SetLAN(id, in.On)
+	s.log(r, map[bool]string{true: "put on the home network", false: "took off the home network"}[in.On], id, id, err == nil, errText(err))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	ok(w, map[string]bool{"ok": true})
+}
+
+// appStats: how much processor and memory each app uses right now.
+func (s *Server) appStats(w http.ResponseWriter, r *http.Request) {
+	u := userOf(r)
+	all := s.Apps.Usage()
+	out := map[string]apps.Usage{}
+	for _, a := range s.visibleApps(u) {
+		if x, found := all[a.ID]; found {
+			out[a.ID] = x
+		}
+	}
+	ok(w, out)
 }
 
 func (s *Server) appRemove(w http.ResponseWriter, r *http.Request) {

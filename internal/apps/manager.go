@@ -70,6 +70,8 @@ type AppSettings struct {
 	LastLAN string `json:"lastLan,omitempty"`
 	// NoBackup leaves the app out of the automatic backups.
 	NoBackup bool `json:"noBackup,omitempty"`
+	// NoLAN keeps this app off the home network even when apps get their own address.
+	NoLAN bool `json:"noLan,omitempty"`
 }
 
 // Picked is a folder chosen in the folder picker.
@@ -482,7 +484,7 @@ func (m *Manager) writeCompose(id string, firstTime bool) error {
 	if cfg, ok := readCustom(m.recipeDir(id)); ok {
 		in.Custom = &cfg.Custom
 	}
-	in.LAN = m.lanFor(a, plan.lanService(in) != "")
+	in.LAN = m.lanFor(a, plan.lanService(in) != "" && !a.Settings.NoLAN)
 	for key, p := range a.Folders {
 		real, err := m.st.Resolve(p.Root, p.Path)
 		if err != nil {
@@ -788,6 +790,23 @@ func (m *Manager) SetGPU(id string, on bool) error {
 	}
 	return m.writeCompose(id, false)
 }
+
+// SetLAN puts the app on the home network with its own address, or takes it off.
+func (m *Manager) SetLAN(id string, on bool) error {
+	a, err := m.Get(id)
+	if err != nil {
+		return err
+	}
+	a.Settings.NoLAN = !on
+	m.saveSettings(a)
+	if a.Settings.Desired == "running" {
+		return m.Start(id)
+	}
+	return m.writeCompose(id, false)
+}
+
+// CanLAN tells whether the app has a part that can join the home network.
+func (m *Manager) CanLAN(a *App) bool { return m.canLAN(a) }
 
 // SetFolder changes one picked folder and recreates the app.
 func (m *Manager) SetFolder(id, key string, p Picked) error {

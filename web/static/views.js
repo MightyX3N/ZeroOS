@@ -166,12 +166,12 @@ function wireAttention(root, list) { $$('[data-att]', root).forEach((b) => b.onc
 // --- Home ------------------------------------------------------------------------------------------
 function homePage(w) {
   setTitle(w, 'Home');
-  w.watch = () => [appsSig, () => JSON.stringify(S.attention), '/api/storage'].concat(can('backups.manage') ? ['/api/backups'] : []);
+  w.watch = () => [appsSig, () => JSON.stringify(S.attention), '/api/storage', { url: '/api/sharing', pick: (d) => [d.playit, d.tunnels.map((t) => [t.id, t.name, t.address, t.secure])] }].concat(can('backups.manage') ? ['/api/backups'] : []);
   w.redrawQuiet = () => homeDraw(w);
   homeDraw(w).then(() => liveKick(w));
 }
 async function homeDraw(w) {
-  const [store, bk] = await Promise.all([GET('/api/storage').catch(() => null), can('backups.manage') ? GET('/api/backups').catch(() => null) : null]);
+  const [store, bk, sh] = await Promise.all([GET('/api/storage').catch(() => null), can('backups.manage') ? GET('/api/backups').catch(() => null) : null, GET('/api/sharing').catch(() => null)]);
   if (WINS.get(w.key) !== w) return;
   const running = S.apps.filter((a) => a.state === 'running').length, n = S.attention.length;
   const sub = `${esc(S.hostname)} · ${S.apps.length ? `${running} ${running === 1 ? 'app' : 'apps'} running` : 'no apps yet'}${n ? ` · ${n} ${n === 1 ? 'thing needs' : 'things need'} you` : ''}`;
@@ -179,14 +179,31 @@ async function homeDraw(w) {
   const nas = store ? store.shares.filter((x) => x.connected && x.usage) : [];
   const nasUsed = nas.reduce((t, x) => t + x.usage.used, 0), nasTotal = nas.reduce((t, x) => t + x.usage.total, 0);
   const bar = (label, p) => `<span class="muted">${label}</span><div class="meter"><span style="width:${p}%"></span></div><span>${p}%</span>`;
-  const shared = S.apps.filter((a) => a.shared);
-  let backText = '';
+  const mini = (rows) => rows ? `<div class="list" style="border-radius:.8em">${rows}</div>` : '';
+  const more = (n, href, what) => n > 0 ? `<a class="link" href="${href}" style="font-size:.9em">${n} more ${what}</a>` : '';
+  // Shared online: playit's state, then what is shared and where
+  let shareHTML = '<p class="muted">Couldn\'t ask ZeroOS what is shared.</p>';
+  if (sh) {
+    const p = sh.playit, list = sh.tunnels.filter((t) => t.id || t.secure);
+    const state = p.linked ? `<p class="muted" style="display:flex;align-items:center;gap:.45em;flex-wrap:wrap"><span class="dot ${p.agentRunning ? '' : 'warn'}"></span>${p.agentRunning ? 'Connected to playit' : 'playit agent isn\'t running'}${p.premium ? ' · Premium' : ''}${sh.remote && sh.remote.on ? ' · ZeroOS itself is reachable' : ''}</p>` : '';
+    const row = (t) => { const addr = t.secure || t.address; return `<div class="lrow" style="padding:.7em .9em;gap:.7em">${t.kind === 'app' ? icon(t.storeId, t.name, '2.1em') : '<span class="ic" style="--c:#ECEDEA;--s:2.1em" title="A shared port"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#3A414C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg></span>'}<div class="lbl" style="min-width:8em"><p style="font-size:.95em">${esc(t.name)}</p><p style="font-size:.85em;overflow-wrap:anywhere">${addr ? esc(addr) : 'Getting its address…'}${t.kind === 'port' ? ' · port ' + t.localPort : ''}</p></div>${addr ? `<button class="btn sm" data-copy="${esc(addr)}">Copy</button>` : ''}</div>`; };
+    shareHTML = !p.linked ? `<p class="muted">Nothing is reachable from outside your home yet. Link a free playit.gg account to share apps and game servers, with no router setup.</p>${can('playit.account') ? '<div><a class="btn" href="#/sharing">Link playit</a></div>' : ''}`
+      : state + (list.length ? mini(list.slice(0, 5).map(row).join('')) + more(list.length - 5, '#/sharing', 'on Sharing online') : '<p class="muted">Nothing is shared yet. Turn on Share online on an app\'s page.</p>');
+  }
+  // Backups: where, when, and how each app stands
+  let backHTML = '';
   if (bk) {
     const p = bk.plan;
-    if (!p.set) backText = 'Backups aren\'t set up yet. Choose a folder on your NAS for them.';
-    else if (!bk.apps.length) backText = 'Kept in ' + esc(p.label) + '. No apps to back up yet.';
-    else { const missing = bk.apps.filter((x) => !x.count).length; const newest = Math.max(0, ...bk.apps.map((x) => x.last || 0));
-      backText = missing ? `${missing} of ${bk.apps.length} apps have no backup yet.` : `All ${bk.apps.length} apps are backed up${newest ? ', newest ' + esc(fmtTime(newest)) : ''}.`; }
+    if (!p.set) backHTML = `<p class="muted">Backups aren't set up yet. Choose a folder on your NAS, and every app is copied there by itself.</p><div><a class="btn" href="#/backups">Set up backups</a></div>`;
+    else {
+      const when = p.when === 'off' ? 'Automatic backups are off' : `${p.when === 'weekly' ? 'Every Sunday' : 'Every night'} at ${String(p.hour).padStart(2, '0')}:00`;
+      const apps = [...bk.apps].sort((x, y) => (x.count ? 1 : 0) - (y.count ? 1 : 0) || (x.last || 0) - (y.last || 0));
+      const row = (x) => `<div class="lrow" style="padding:.7em .9em;gap:.7em">${icon(x.storeId, x.name, '2.1em')}<div class="lbl" style="min-width:8em"><p style="font-size:.95em">${esc(x.name)}</p><p style="font-size:.85em;${x.count ? '' : 'color:var(--warn);font-weight:600'}">${x.count ? 'Last: ' + esc(fmtTime(x.last)) + ` · ${x.count} kept` : 'No backup yet'}</p></div></div>`;
+      backHTML = `<p class="muted" style="display:flex;align-items:center;gap:.45em;flex-wrap:wrap"><span class="dot ${p.connected ? '' : 'warn'}"></span>${esc(p.label)}${p.connected ? '' : ' · not connected'}</p>
+        <p class="muted">${when}${p.last ? ' · last run ' + esc(fmtTime(p.last)) : ''}${p.running ? ' · <strong>running now</strong>' : ''}</p>
+        ${p.problem ? `<div class="note warn" style="padding:.6em .8em;font-size:.9em">${esc(p.problem)}</div>` : ''}
+        ${apps.length ? mini(apps.slice(0, 5).map(row).join('')) + more(apps.length - 5, '#/backups', 'on Backups') : '<p class="muted">No apps to back up yet.</p>'}`;
+    }
   }
   w.body.innerHTML = `
     <div class="head"><div class="t"><h1>Hi, ${esc(S.user.username)}</h1><p class="muted" style="font-size:1em">${sub}</p></div>
@@ -195,14 +212,15 @@ async function homeDraw(w) {
     <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(min(20em,100%),1fr))">
       <section class="card" style="grid-column:1/-1">
         <div class="between"><h2>Your apps</h2>${can('apps.install') ? '<a class="link" href="#/store">Get more</a>' : ''}</div>
-        ${S.apps.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(15em,100%),1fr));gap:.7em">${S.apps.map((a) => `<a class="apptile" href="#/apps/${encodeURIComponent(a.id)}" data-app="${esc(a.id)}">${icon(a.storeId, a.name)}<span class="grow"><strong style="display:block">${esc(a.name)}</strong><span class="st">${stateDot(a.state)}${esc(appStatus(a))}</span></span></a>`).join('')}</div>`
+        ${S.apps.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(15em,100%),1fr));gap:.7em">${S.apps.map((a) => `<a class="apptile" href="#/apps/${encodeURIComponent(a.id)}" data-app="${esc(a.id)}">${icon(a.storeId, a.name)}<span class="grow"><strong style="display:block">${esc(a.name)}</strong><span class="st" title="${esc(appStatus(a))}">${stateDot(a.state)}<span>${esc(appStatus(a))}</span></span></span></a>`).join('')}</div>`
           : `<div class="empty"><p class="muted">Your apps show up here.${can('apps.install') ? ' Get your first one from the Store.' : ''}</p>${can('apps.install') ? '<a class="btn pri" href="#/store">Open the Store</a>' : ''}</div>`}
       </section>
       ${s ? `<section class="card"><h2>This mini PC</h2><div class="stats">${bar('CPU', Math.round(s.cpu))}${bar('Memory', pct(s.memUsed, s.memTotal))}${bar('SSD', pct(s.ssd.used, s.ssd.total))}${nasTotal ? bar('NAS', pct(nasUsed, nasTotal)) : ''}</div></section>` : ''}
-      <section class="card"><div class="between"><h2>Shared online</h2><a class="link" href="#/sharing">Manage</a></div><p class="muted">${S.sharedCount ? `${shared.length ? esc(shared.map((a) => a.name).join(', ')) + (S.sharedCount > shared.length ? ' and ' + (S.sharedCount - shared.length) + ' more' : '') + (S.sharedCount === 1 ? ' is' : ' are') : S.sharedCount + (S.sharedCount === 1 ? ' thing is' : ' things are')} reachable from outside your home through playit.` : 'Nothing is reachable from outside your home.'}</p></section>
-      ${bk ? `<section class="card"><div class="between"><h2>Backups</h2><a class="link" href="#/backups">Open</a></div><p class="muted">${backText}</p></section>` : ''}
+      <section class="card"><div class="between"><h2>Shared online</h2><a class="link" href="#/sharing">Manage</a></div>${shareHTML}</section>
+      ${bk ? `<section class="card"><div class="between"><h2>Backups</h2><a class="link" href="#/backups">Open</a></div>${backHTML}</section>` : ''}
     </div>`;
   wireAttention(w.body, S.attention);
+  $$('[data-copy]', w.body).forEach((b) => b.onclick = () => copyText(b.dataset.copy));
   const q = $('[data-q]', w.body);
   q.onfocus = () => { q.blur(); openPalette(); };
   $$('[data-app]', w.body).forEach((t) => t.addEventListener('contextmenu', (e) => { e.preventDefault(); appMenu(t.dataset.app, e.clientX, e.clientY); }));

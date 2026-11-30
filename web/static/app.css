@@ -129,7 +129,11 @@ tr:last-child td{border-bottom:0}
 /* home */
 .apptile{display:flex;align-items:center;gap:.9em;padding:.9em;border-radius:.9em;text-decoration:none;color:var(--ink);border:1px solid var(--line);background:#fff;cursor:pointer;text-align:left;width:100%}
 .apptile:hover{border-color:#B9BDB4}
-.apptile .st{font-size:.9em;color:var(--mute);display:flex;align-items:center;gap:.45em}
+.apptile .st{font-size:.9em;color:var(--mute);display:flex;align-items:center;gap:.45em;min-width:0}
+.apptile .st>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.apptile .grow{min-width:0}
+.apptile strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lbl .sub>.dot{align-self:flex-start;margin-top:.5em}
 .stats{display:grid;grid-template-columns:5.5em 1fr 3.6em;gap:.75em;align-items:center;font-size:.95em}
 .empty{text-align:center;padding:3em 1em;display:flex;flex-direction:column;align-items:center;gap:.9em}
 

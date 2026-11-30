@@ -43,6 +43,8 @@ Usage: zeroos <command>
   reset-password <user>     Give a user a new password (and turn off two-step sign-in)
   doctor                    Check Docker, NAS shares, playit and disk space
   update                    Update ZeroOS to the newest release
+  revert                    Go back to an earlier ZeroOS version or earlier settings
+  reset                     Start over from the first-run setup (keeps app data and the NAS)
   version                   Print the version
 `
 
@@ -70,7 +72,11 @@ func main() {
 	case "doctor":
 		doctor(cfg)
 	case "update":
-		err = update()
+		err = update(cfg)
+	case "revert":
+		err = revert(cfg, args[1:])
+	case "reset":
+		err = resetCmd(cfg, args[1:])
 	case "verify":
 		err = verify(cfg, args[1:])
 	case "verify-merge":
@@ -312,7 +318,7 @@ func doctor(cfg core.Config) {
 }
 
 // update replaces this program with the newest GitHub release, after checking its checksum.
-func update() error {
+func update(cfg core.Config) error {
 	if os.Geteuid() != 0 {
 		return errors.New("Run this with sudo.")
 	}
@@ -373,6 +379,12 @@ func update() error {
 	if !okSum {
 		return errors.New("The download didn't match its checksum, so it wasn't installed.")
 	}
+	if _, err := core.SaveSettingsBackup(cfg, "before update to "+strings.TrimPrefix(rel.Tag, "v")); err != nil {
+		fmt.Println("! The settings couldn't be saved first:", err)
+	}
+	if err := keepCurrentVersion(cfg); err != nil {
+		return fmt.Errorf("couldn't keep the current version, so nothing was changed: %w", err)
+	}
 	self, _ := os.Executable()
 	tmp := self + ".new"
 	if err := os.WriteFile(tmp, bin, 0o755); err != nil {
@@ -382,6 +394,7 @@ func update() error {
 		return err
 	}
 	fmt.Println("✓ Updated to", rel.Tag, "- restarting ZeroOS. Apps keep running.")
+	fmt.Println("  To go back to", core.Version+": sudo zeroos revert")
 	return exec.Command("systemctl", "restart", "zeroos").Run()
 }
 

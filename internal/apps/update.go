@@ -618,4 +618,21 @@ func (m *Manager) Recover() {
 			_ = m.ensureRecipe(a)
 		}
 	}
+	// Apps that should run but have no containers (after their settings were
+	// put back, or after a reset was undone) are started again. Apps on the
+	// NAS are left to Reconcile, which waits for the NAS.
+	live := liveStates()
+	for _, a := range list {
+		if a.State == "failed" || a.Settings.Desired != "running" || len(live[a.ID]) > 0 || len(a.NASRoots()) > 0 {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(m.appDir(a.ID), "docker-compose.yml")); err != nil {
+			continue
+		}
+		go func(id, name string) {
+			if err := m.Start(id); err == nil {
+				m.c.Log("system", "started", name, id, true, "it had no containers")
+			}
+		}(a.ID, a.Name)
+	}
 }

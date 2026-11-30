@@ -380,6 +380,9 @@ func (s *Server) background(ctx context.Context) {
 			if n%(4*60) == 0 {
 				s.Apps.ExpireUndo()
 			}
+			if n == 8 || n%(4*60) == 0 {
+				go core.SettingsBackupIfDue(s.C.Cfg) // a copy of ZeroOS's own settings, daily
+			}
 			if n == 8 || n%(4*60*24) == 0 {
 				go s.Apps.CheckBuilds() // two minutes after starting, then daily
 			}

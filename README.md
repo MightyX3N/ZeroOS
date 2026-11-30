@@ -56,6 +56,8 @@ For when the web page can't be reached, or for a quick look over SSH. Run them w
 | `zeroos setup-code` | Show the setup code of a new install |
 | `zeroos doctor` | Check Docker, NAS shares, playit and disk space, in plain words |
 | `zeroos update` | Update ZeroOS to the newest release (apps keep running) |
+| `zeroos revert` | Go back to an earlier ZeroOS version, or to ZeroOS's settings from an earlier time. Shows the choices and asks |
+| `zeroos reset` | Start over from the first-run setup when nothing else helps. Keeps the apps' data and the NAS, and can be undone with `zeroos revert` |
 
 ## Where things are
 
@@ -64,6 +66,9 @@ For when the web page can't be reached, or for a quick look over SSH. Run them w
 | ZeroOS's database and each app's own data | `/var/lib/zeroos` |
 | NAS shares | mounted under `/mnt/zeroos` |
 | The program | `/usr/local/bin/zeroos` |
+| Copies of ZeroOS's settings (nightly, and before updates, reverts and resets) | `/var/lib/zeroos/settings-backups` |
+| Earlier ZeroOS versions kept after updates | `/var/lib/zeroos/versions` |
+| App data kept by a reset | `/var/lib/zeroos/kept` |
 
 Settings can be changed with environment variables in the service file: `ZEROOS_LISTEN` (default `:80`), `ZEROOS_DATA`, `ZEROOS_MOUNTS`.
 

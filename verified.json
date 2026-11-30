@@ -1,0 +1,1217 @@
+{
+ "at": 1796040879,
+ "apps": {
+  "2fauth": {
+   "version": "9.0.3",
+   "at": 1796040879
+  },
+  "activepieces": {
+   "version": "0.94.0",
+   "at": 1796040879
+  },
+  "actual-budget": {
+   "version": "26.11.0",
+   "at": 1796040879
+  },
+  "adguard": {
+   "version": "v1.0.0",
+   "at": 1796040879
+  },
+  "adminer": {
+   "version": "5.4.2",
+   "at": 1796040879
+  },
+  "affine": {
+   "version": "stable",
+   "at": 1796040879
+  },
+  "albyhub": {
+   "version": "1.22.2",
+   "at": 1796040879
+  },
+  "alist": {
+   "version": "3.40.0",
+   "at": 1796040879
+  },
+  "alist-sync": {
+   "version": "1.1.5",
+   "at": 1796040879
+  },
+  "anaconda3": {
+   "version": "2024.10-1",
+   "at": 1796040879
+  },
+  "anse": {
+   "version": "1.1.11",
+   "at": 1796040879
+  },
+  "anythingllm": {
+   "version": "1.14.2",
+   "at": 1796040879
+  },
+  "archivebox": {
+   "version": "0.9.77",
+   "at": 1796040879
+  },
+  "atuin": {
+   "version": "18.25.1",
+   "at": 1796040879
+  },
+  "audiobookshelf": {
+   "version": "2.38.0",
+   "at": 1796040879
+  },
+  "authentik-1": {
+   "version": "2026.8.7",
+   "at": 1796040879
+  },
+  "autobrr": {
+   "version": "v1.91.1",
+   "at": 1796040879
+  },
+  "baikal": {
+   "version": "0.13.0",
+   "at": 1796040879
+  },
+  "barrage": {
+   "version": "0.3.0",
+   "at": 1796040879
+  },
+  "bazarr": {
+   "version": "1.6.2",
+   "at": 1796040879
+  },
+  "beaverhabittracker": {
+   "version": "0.9.1",
+   "at": 1796040879
+  },
+  "bentopdf": {
+   "version": "2.8.8",
+   "at": 1796040879
+  },
+  "beszel": {
+   "version": "0.21.2",
+   "at": 1796040879
+  },
+  "bewcloud": {
+   "version": "v1.9.2",
+   "at": 1796040879
+  },
+  "bitcoind": {
+   "version": "28.0",
+   "at": 1796040879
+  },
+  "bitmagnet": {
+   "version": "v0.10.1",
+   "at": 1796040879
+  },
+  "blinko": {
+   "version": "1.8.7",
+   "at": 1796040879
+  },
+  "bookstack": {
+   "version": "26.09.20260929",
+   "at": 1796040879
+  },
+  "calcom": {
+   "version": "v6.2.0",
+   "at": 1796040879
+  },
+  "calibre-web": {
+   "version": "0.6.27",
+   "at": 1796040879
+  },
+  "changedetection": {
+   "version": "0.70.4",
+   "at": 1796040879
+  },
+  "chatbot-ui": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "chatgpt-next-web": {
+   "version": "2.16.1",
+   "at": 1796040879
+  },
+  "cheshire-cat-ai": {
+   "version": "1.9.2",
+   "at": 1796040879
+  },
+  "cloudbeaver": {
+   "version": "26.0.5",
+   "at": 1796040879
+  },
+  "cloudflare-ddns": {
+   "version": "3.3.0",
+   "at": 1796040879
+  },
+  "cloudflared": {
+   "version": "2026.11.2",
+   "at": 1796040879
+  },
+  "clumoove": {
+   "version": "0.19.0",
+   "at": 1796040879
+  },
+  "code-server": {
+   "version": "4.146.0",
+   "at": 1796040879
+  },
+  "codex-docs": {
+   "version": "v2.3",
+   "at": 1796040879
+  },
+  "convertx": {
+   "version": "0.17.0",
+   "at": 1796040879
+  },
+  "copyparty": {
+   "version": "1.20.13",
+   "at": 1796040879
+  },
+  "crafty": {
+   "version": "4.10.4",
+   "at": 1796040879
+  },
+  "crowdsec": {
+   "version": "v1.7.8",
+   "at": 1796040879
+  },
+  "ctfd": {
+   "version": "3.8.9",
+   "at": 1796040879
+  },
+  "cup": {
+   "version": "v3.6.0",
+   "at": 1796040879
+  },
+  "cyberchef": {
+   "version": "11.6.0",
+   "at": 1796040879
+  },
+  "dailytxt": {
+   "version": "2.7.2",
+   "at": 1796040879
+  },
+  "dashdot": {
+   "version": "6.3.4",
+   "at": 1796040879
+  },
+  "dashy": {
+   "version": "4.10.3",
+   "at": 1796040879
+  },
+  "databag": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "ddns-go": {
+   "version": "6.17.1",
+   "at": 1796040879
+  },
+  "ddns-updater": {
+   "version": "v2.10.0",
+   "at": 1796040879
+  },
+  "deemix": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "deluge": {
+   "version": "18.04.1",
+   "at": 1796040879
+  },
+  "dispatcharr": {
+   "version": "0.29.0",
+   "at": 1796040879
+  },
+  "dockge": {
+   "version": "1.5.0",
+   "at": 1796040879
+  },
+  "docmost": {
+   "version": "0.98.0",
+   "at": 1796040879
+  },
+  "dokuwiki": {
+   "version": "2024-02-06b-ls250",
+   "at": 1796040879
+  },
+  "downtify": {
+   "version": "2.7.0",
+   "at": 1796040879
+  },
+  "dozzle": {
+   "version": "v11.5.0",
+   "at": 1796040879
+  },
+  "drawio": {
+   "version": "32.7.7",
+   "at": 1796040879
+  },
+  "dsh-harness": {
+   "version": "0.1.0",
+   "at": 1796040879
+  },
+  "duckdns": {
+   "version": "b14c520a-ls8",
+   "at": 1796040879
+  },
+  "duplicati": {
+   "version": "2.4.1",
+   "at": 1796040879
+  },
+  "email-oauth2-proxy": {
+   "version": "2026.01.06",
+   "at": 1796040879
+  },
+  "emby": {
+   "version": "4.10.2",
+   "at": 1796040879
+  },
+  "embystat": {
+   "version": "0.2.0",
+   "at": 1796040879
+  },
+  "emqx": {
+   "version": "6.3.3",
+   "at": 1796040879
+  },
+  "emulatorjs": {
+   "version": "1.9.2",
+   "at": 1796040879
+  },
+  "esphome": {
+   "version": "2026.11.1",
+   "at": 1796040879
+  },
+  "etherpad": {
+   "version": "3.1.0",
+   "at": 1796040879
+  },
+  "excalidraw": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "filebrowser-quantum": {
+   "version": "2.0-stable",
+   "at": 1795433538
+  },
+  "filedrop": {
+   "version": "1.0.1",
+   "at": 1796040879
+  },
+  "fileflows": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "filestash": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "firefly": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "firefly-iii": {
+   "version": "version-6",
+   "at": 1796040879
+  },
+  "firefly-iii-data-importer": {
+   "version": "version-2",
+   "at": 1796040879
+  },
+  "fireshare": {
+   "version": "1.9.6",
+   "at": 1796040879
+  },
+  "flaresolverr": {
+   "version": "v3.5.2",
+   "at": 1796040879
+  },
+  "flightlog": {
+   "version": "v2.1.15",
+   "at": 1796040879
+  },
+  "forgejo": {
+   "version": "17.0.2",
+   "at": 1796040879
+  },
+  "freshrss": {
+   "version": "1.31.0",
+   "at": 1796040879
+  },
+  "frigate": {
+   "version": "0.17.2",
+   "at": 1796040879
+  },
+  "gandi-livedns": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "ghost": {
+   "version": "5.130.6",
+   "at": 1796040879
+  },
+  "ghost-dev": {
+   "version": "5.130.6",
+   "at": 1796040879
+  },
+  "ghostfolio": {
+   "version": "3.101.0",
+   "at": 1796040879
+  },
+  "gitea": {
+   "version": "28.4.0",
+   "at": 1796040879
+  },
+  "gladys": {
+   "version": "v5.3.6",
+   "at": 1796040879
+  },
+  "glance": {
+   "version": "v0.8.8",
+   "at": 1796040879
+  },
+  "glances": {
+   "version": "4.5.3.2",
+   "at": 1796040879
+  },
+  "gopeed": {
+   "version": "1.9.3",
+   "at": 1796040879
+  },
+  "gotify": {
+   "version": "3.1.1",
+   "at": 1796040879
+  },
+  "gotosocial": {
+   "version": "0.22.3",
+   "at": 1796040879
+  },
+  "grampsweb": {
+   "version": "26.11.3",
+   "at": 1796040879
+  },
+  "grav-2": {
+   "version": "2.2.35",
+   "at": 1796040879
+  },
+  "grist": {
+   "version": "1.7.23",
+   "at": 1796040879
+  },
+  "grocy": {
+   "version": "4.7.1",
+   "at": 1796040879
+  },
+  "guacamole": {
+   "version": "1.6.0",
+   "at": 1796040879
+  },
+  "halo": {
+   "version": "2.27.3",
+   "at": 1796040879
+  },
+  "hammond": {
+   "version": "0.0.24",
+   "at": 1796040879
+  },
+  "handbrake": {
+   "version": "26.3.3",
+   "at": 1796040879
+  },
+  "hedgedoc": {
+   "version": "1.12.3",
+   "at": 1796040879
+  },
+  "heimdall": {
+   "version": "2.8.4",
+   "at": 1796040879
+  },
+  "hello-world": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "hermes": {
+   "version": "0.16.0",
+   "at": 1796040879
+  },
+  "hfs": {
+   "version": "3.3.4",
+   "at": 1796040879
+  },
+  "hoarder": {
+   "version": "0.35.0",
+   "at": 1796040879
+  },
+  "holoplay": {
+   "version": "1.12.3",
+   "at": 1796040879
+  },
+  "homeassistant-1": {
+   "version": "2026.11.3",
+   "at": 1796040879
+  },
+  "homebridge": {
+   "version": "2024-05-02",
+   "at": 1796040879
+  },
+  "homepage": {
+   "version": "v2.8.0",
+   "at": 1796040879
+  },
+  "homer": {
+   "version": "v26.11.4",
+   "at": 1796040879
+  },
+  "immich": {
+   "version": "v3.4.2",
+   "at": 1796040879
+  },
+  "index-tts": {
+   "version": "2.0.0",
+   "at": 1796040879
+  },
+  "it-tools": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "jackett": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "jdownloader2": {
+   "version": "26.3.1",
+   "at": 1796040879
+  },
+  "jellyfin": {
+   "version": "version-12.2ubu2604",
+   "at": 1796040879
+  },
+  "jellyfin-vue": {
+   "version": "unstable",
+   "at": 1796040879
+  },
+  "jellyseerr": {
+   "version": "2.7.3",
+   "at": 1796040879
+  },
+  "jenkins": {
+   "version": "2.569.0",
+   "at": 1796040879
+  },
+  "joplin": {
+   "version": "3.7.6",
+   "at": 1796040879
+  },
+  "kanboard": {
+   "version": "v1.2.58",
+   "at": 1795433538
+  },
+  "kapowarr": {
+   "version": "v1.3.2",
+   "at": 1796040879
+  },
+  "karakeep": {
+   "version": "0.33.2",
+   "at": 1796040879
+  },
+  "kavita": {
+   "version": "0.9.1",
+   "at": 1796040879
+  },
+  "kimai": {
+   "version": "fpm-2.19.1-prod",
+   "at": 1796040879
+  },
+  "koillection": {
+   "version": "1.8.6",
+   "at": 1796040879
+  },
+  "kometa": {
+   "version": "2.5.5",
+   "at": 1796040879
+  },
+  "komga": {
+   "version": "1.30.2",
+   "at": 1796040879
+  },
+  "label-studio": {
+   "version": "1.23.0",
+   "at": 1796040879
+  },
+  "langflow": {
+   "version": "1.9.3",
+   "at": 1796040879
+  },
+  "lazylibrarian": {
+   "version": "0.0.0-version-169e669f",
+   "at": 1796040879
+  },
+  "libredb-studio": {
+   "version": "1.2.0",
+   "at": 1796040879
+  },
+  "librephotos": {
+   "version": "2023w48",
+   "at": 1796040879
+  },
+  "librespeed": {
+   "version": "6.3.1",
+   "at": 1796040879
+  },
+  "libretranslate": {
+   "version": "v1.10.0",
+   "at": 1796040879
+  },
+  "lidarr": {
+   "version": "3.1.6",
+   "at": 1796040879
+  },
+  "lidarr-deemix": {
+   "version": "1.5.2",
+   "at": 1796040879
+  },
+  "linkwarden": {
+   "version": "v2.17.0",
+   "at": 1796040879
+  },
+  "llamacpp": {
+   "version": "1.0.0",
+   "at": 1796040879
+  },
+  "lobe-chat": {
+   "version": "1.143.3",
+   "at": 1796040879
+  },
+  "logseq": {
+   "version": "0.10.10",
+   "at": 1796040879
+  },
+  "logto": {
+   "version": "1.46.0",
+   "at": 1795433538
+  },
+  "lubelogger": {
+   "version": "v1.7.5",
+   "at": 1796040879
+  },
+  "lucky": {
+   "version": "2.27.2",
+   "at": 1796040879
+  },
+  "maintainerr": {
+   "version": "3.33.0",
+   "at": 1796040879
+  },
+  "mariadb": {
+   "version": "11.4.8",
+   "at": 1796040879
+  },
+  "mastodon": {
+   "version": "4.7.6",
+   "at": 1796040879
+  },
+  "matter-server": {
+   "version": "8.1.0",
+   "at": 1796040879
+  },
+  "maybe": {
+   "version": "0.6.0",
+   "at": 1796040879
+  },
+  "medusa": {
+   "version": "1.0.25",
+   "at": 1795433538
+  },
+  "memos": {
+   "version": "26.11.3",
+   "at": 1796040879
+  },
+  "metabase": {
+   "version": "v0.65.7",
+   "at": 1796040879
+  },
+  "metube": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "mind": {
+   "version": "v1.5.2",
+   "at": 1796040879
+  },
+  "minecraft-server": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "mineos-node": {
+   "version": "1.2.2",
+   "at": 1796040879
+  },
+  "minio": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "moneroblock": {
+   "version": "0.1.2",
+   "at": 1796040879
+  },
+  "monerod": {
+   "version": "0.18.3.4",
+   "at": 1795433538
+  },
+  "mongo": {
+   "version": "7.0.48",
+   "at": 1796040879
+  },
+  "mongodb4": {
+   "version": "4.4.22",
+   "at": 1796040879
+  },
+  "monica": {
+   "version": "4.1.2",
+   "at": 1796040879
+  },
+  "moodist": {
+   "version": "v3.1.1",
+   "at": 1796040879
+  },
+  "motioneye": {
+   "version": "0.44.0",
+   "at": 1796040879
+  },
+  "mqttx": {
+   "version": "v1.13.3",
+   "at": 1796040879
+  },
+  "mstream": {
+   "version": "v5.12.2-ls190",
+   "at": 1796040879
+  },
+  "mylar3": {
+   "version": "v0.7.1-ls84",
+   "at": 1796040879
+  },
+  "myspeed": {
+   "version": "1.0.9",
+   "at": 1796040879
+  },
+  "n8n-2": {
+   "version": "2.49.3",
+   "at": 1795433538
+  },
+  "navidrome": {
+   "version": "0.64.2",
+   "at": 1796040879
+  },
+  "netbird": {
+   "version": "0.62.3",
+   "at": 1796040879
+  },
+  "netbootxyz": {
+   "version": "0.7.6",
+   "at": 1796040879
+  },
+  "netdata": {
+   "version": "v2.13.0",
+   "at": 1796040879
+  },
+  "netronome": {
+   "version": "0.13.0",
+   "at": 1796040879
+  },
+  "nextcloud": {
+   "version": "35.0.3",
+   "at": 1796040879
+  },
+  "nextcloud-mini": {
+   "version": "35.0.3",
+   "at": 1796040879
+  },
+  "nextgba": {
+   "version": "0.1.0",
+   "at": 1796040879
+  },
+  "nginx": {
+   "version": "1.31.10",
+   "at": 1796040879
+  },
+  "nginxproxymanager": {
+   "version": "2.13.5",
+   "at": 1796040879
+  },
+  "nocodb": {
+   "version": "2026.10.2",
+   "at": 1795433538
+  },
+  "nodered": {
+   "version": "5.0.10",
+   "at": 1796040879
+  },
+  "ntfy": {
+   "version": "v2.38.3",
+   "at": 1796040879
+  },
+  "nzbfast": {
+   "version": "1.3.1",
+   "at": 1796040879
+  },
+  "nzbget": {
+   "version": "26.1.20260522",
+   "at": 1796040879
+  },
+  "obsidian": {
+   "version": "1.12.7",
+   "at": 1796040879
+  },
+  "obsidian-livesync": {
+   "version": "3.5.3",
+   "at": 1796040879
+  },
+  "octobot": {
+   "version": "2.1.13",
+   "at": 1796040879
+  },
+  "olivetin": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "ollama-cpu": {
+   "version": "0.40.19",
+   "at": 1796040879
+  },
+  "ombi": {
+   "version": "4.53.5",
+   "at": 1796040879
+  },
+  "onedev": {
+   "version": "17.2.6",
+   "at": 1796040879
+  },
+  "open-webui": {
+   "version": "v0.13.5",
+   "at": 1796040879
+  },
+  "openbooks": {
+   "version": "4.5.0",
+   "at": 1796040879
+  },
+  "openhab": {
+   "version": "5.1.4",
+   "at": 1796040879
+  },
+  "openhands": {
+   "version": "0.59.0",
+   "at": 1796040879
+  },
+  "openlist": {
+   "version": "4.2.2",
+   "at": 1796040879
+  },
+  "openspeedtest": {
+   "version": "2.0.6",
+   "at": 1796040879
+  },
+  "opodsync": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "overseerr": {
+   "version": "1.35.0",
+   "at": 1796040879
+  },
+  "owncast": {
+   "version": "0.3.0",
+   "at": 1796040879
+  },
+  "owncloud": {
+   "version": "11.1.0",
+   "at": 1796040879
+  },
+  "pairdrop": {
+   "version": "1.11.3",
+   "at": 1796040879
+  },
+  "pdfding": {
+   "version": "1.7.2",
+   "at": 1796040879
+  },
+  "peanut": {
+   "version": "6.0.0",
+   "at": 1796040879
+  },
+  "petio": {
+   "version": "0.5.5",
+   "at": 1796040879
+  },
+  "photoprism": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "pihole": {
+   "version": "2026.11.0",
+   "at": 1796040879
+  },
+  "pinchflat": {
+   "version": "v2025.6.6",
+   "at": 1796040879
+  },
+  "pingvin-share": {
+   "version": "v2.1.1",
+   "at": 1796040879
+  },
+  "planka": {
+   "version": "1.26.3",
+   "at": 1796040879
+  },
+  "planning-poker": {
+   "version": "1.2.1",
+   "at": 1796040879
+  },
+  "plex": {
+   "version": "1.43.5",
+   "at": 1796040879
+  },
+  "pocketbase": {
+   "version": "0.26.6",
+   "at": 1796040879
+  },
+  "podfetch": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "portainer": {
+   "version": "2.45.4",
+   "at": 1796040879
+  },
+  "postfix-relay": {
+   "version": "1.4.0",
+   "at": 1796040879
+  },
+  "postgresql": {
+   "version": "17.4.0",
+   "at": 1796040879
+  },
+  "privatebin": {
+   "version": "2.1.1",
+   "at": 1796040879
+  },
+  "project-nomad": {
+   "version": "1.35.1",
+   "at": 1796040879
+  },
+  "prowlarr": {
+   "version": "3.1.0",
+   "at": 1796040879
+  },
+  "psitransfer": {
+   "version": "2.4.1",
+   "at": 1796040879
+  },
+  "pyload": {
+   "version": "0.5.0",
+   "at": 1796040879
+  },
+  "qbittorrent": {
+   "version": "5.0.4",
+   "at": 1796040879
+  },
+  "qdirstat": {
+   "version": "1.8.1-ls82",
+   "at": 1796040879
+  },
+  "qui": {
+   "version": "1.28.0",
+   "at": 1796040879
+  },
+  "radarr": {
+   "version": "7.0.3",
+   "at": 1796040879
+  },
+  "rdtclient": {
+   "version": "2.0.136",
+   "at": 1796040879
+  },
+  "readarr": {
+   "version": "0.4.19",
+   "at": 1795433538
+  },
+  "recyclarr": {
+   "version": "8.8.1",
+   "at": 1796040879
+  },
+  "resilio-sync": {
+   "version": "3.1.2",
+   "at": 1796040879
+  },
+  "retroarch": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "roonserver": {
+   "version": "1.0.8",
+   "at": 1796040879
+  },
+  "rss": {
+   "version": "v2.2.5",
+   "at": 1796040879
+  },
+  "rsshub": {
+   "version": "2026-04-17",
+   "at": 1796040879
+  },
+  "sabnzbd": {
+   "version": "5.1.3",
+   "at": 1796040879
+  },
+  "scrypted": {
+   "version": "20",
+   "at": 1796040879
+  },
+  "searxng": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "seedsync": {
+   "version": "0.8.6",
+   "at": 1796040879
+  },
+  "seerr": {
+   "version": "v3.5.2",
+   "at": 1796040879
+  },
+  "semaphore": {
+   "version": "v2.20.24",
+   "at": 1796040879
+  },
+  "send": {
+   "version": "latest",
+   "at": 1796040879
+  },
+  "shlink": {
+   "version": "5.1.9",
+   "at": 1796040879
+  },
+  "sickchill": {
+   "version": "2023.6.27",
+   "at": 1796040879
+  },
+  "silverbullet": {
+   "version": "3.0.1",
+   "at": 1796040879
+  },
+  "siyuan": {
+   "version": "v3.8.12",
+   "at": 1796040879
+  },
+  "slskd": {
+   "version": "0.26.2",
+   "at": 1796040879
+  },
+  "smallweb": {
+   "version": "0.28.4",
+   "at": 1796040879
+  },
+  "smokeping": {
+   "version": "2.9.0",
+   "at": 1796040879
+  },
+  "snapdrop": {
+   "version": "0.0.0-version-eac78009",
+   "at": 1796040879
+  },
+  "snapotter": {
+   "version": "2.2.0",
+   "at": 1796040879
+  },
+  "sonarr": {
+   "version": "4.0.20",
+   "at": 1796040879
+  },
+  "spacedrive": {
+   "version": "0.4.2",
+   "at": 1796040879
+  },
+  "spoolman": {
+   "version": "0.27.1",
+   "at": 1796040879
+  },
+  "sshwifty": {
+   "version": "0.4.13",
+   "at": 1796040879
+  },
+  "stalwart-mail": {
+   "version": "v0.16.27",
+   "at": 1796040879
+  },
+  "stirling-pdf": {
+   "version": "3.5.0",
+   "at": 1796040879
+  },
+  "stremio": {
+   "version": "1.3.4",
+   "at": 1796040879
+  },
+  "sure": {
+   "version": "0.6.5-hotfix.1",
+   "at": 1796040879
+  },
+  "suwayomi": {
+   "version": "v2.4.2512",
+   "at": 1796040879
+  },
+  "swingmusic": {
+   "version": "2.1.4",
+   "at": 1796040879
+  },
+  "syncthing": {
+   "version": "2.1.7",
+   "at": 1796040879
+  },
+  "tailscale": {
+   "version": "v1.104.7",
+   "at": 1796040879
+  },
+  "tandoor": {
+   "version": "2.7.8",
+   "at": 1796040879
+  },
+  "taskingai": {
+   "version": "0.3.0",
+   "at": 1796040879
+  },
+  "tasks-md": {
+   "version": "3.3.0",
+   "at": 1796040879
+  },
+  "tautulli": {
+   "version": "2.19.1",
+   "at": 1796040879
+  },
+  "teable": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "threadfin": {
+   "version": "1.2.37",
+   "at": 1796040879
+  },
+  "tooljet": {
+   "version": "2.4.2",
+   "at": 1796040879
+  },
+  "traefik-certs-dumper": {
+   "version": "1.6.1",
+   "at": 1796040879
+  },
+  "transmission": {
+   "version": "4.1.4",
+   "at": 1796040879
+  },
+  "trilium": {
+   "version": "v0.108.0",
+   "at": 1796040879
+  },
+  "tubearchivist": {
+   "version": "v0.6.0",
+   "at": 1796040879
+  },
+  "umami-analytics": {
+   "version": "3.5.0",
+   "at": 1796040879
+  },
+  "unifi-controller": {
+   "version": "8.0.7",
+   "at": 1796040879
+  },
+  "unifi-network-application": {
+   "version": "10.4.57-ls133",
+   "at": 1796040879
+  },
+  "unmanic": {
+   "version": "staging",
+   "at": 1796040879
+  },
+  "uptime-kuma": {
+   "version": "2",
+   "at": 1796040879
+  },
+  "v2raya": {
+   "version": "2.2.7-5",
+   "at": 1796040879
+  },
+  "vaultwarden": {
+   "version": "1.37.5",
+   "at": 1796040879
+  },
+  "viewtube": {
+   "version": "0.17.0",
+   "at": 1796040879
+  },
+  "vikunja": {
+   "version": "2.8.0",
+   "at": 1796040879
+  },
+  "virt-manager": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "vocechat": {
+   "version": "0.5.17",
+   "at": 1796040879
+  },
+  "wallabag": {
+   "version": "2.6.14",
+   "at": 1796040879
+  },
+  "wallos": {
+   "version": "5.13.0",
+   "at": 1796040879
+  },
+  "watchyourlan": {
+   "version": "2.1.4",
+   "at": 1796040879
+  },
+  "webdav": {
+   "version": "0.0.1",
+   "at": 1796040879
+  },
+  "whoami": {
+   "version": "v1.12.0",
+   "at": 1796040879
+  },
+  "wiki-js": {
+   "version": "3.6.1",
+   "at": 1796040879
+  },
+  "wizarr": {
+   "version": "v2026.10.1",
+   "at": 1796040879
+  },
+  "wordpress": {
+   "version": "7.1.5",
+   "at": 1796040879
+  },
+  "write-freely": {
+   "version": "0.17",
+   "at": 1796040879
+  },
+  "your-spotify": {
+   "version": "1.20.0",
+   "at": 1796040879
+  },
+  "zerotier": {
+   "version": "1.14.2",
+   "at": 1796040879
+  },
+  "zipline-1": {
+   "version": "4.8.4",
+   "at": 1796040879
+  },
+  "ztnet": {
+   "version": "0.7.18",
+   "at": 1796040879
+  }
+ }
+}

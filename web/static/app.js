@@ -226,8 +226,9 @@ function showShell() {
     { label: 'Sign out', run: async () => { await POST('/api/logout').catch(() => 0); S.user = null; location.hash = ''; boot(); } }]); };
   $('[data-me]').onclick = meMenu; $('[data-me2]').onclick = meMenu;
   window.onhashchange = route;
-  route();
-  refresh();
+  $('#page').innerHTML = '<div class="row" style="padding:2em 0"><span class="spinner dark"></span><span class="muted">Loading…</span></div>';
+  // Pages show the apps, the attention list and the mini PC, so they are drawn once those are known.
+  refresh().finally(() => { if ($('#page')) route(); });
   boot.timer = setInterval(refresh, 5000);
 }
 function drawNav() {

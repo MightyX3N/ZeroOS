@@ -428,6 +428,7 @@ func fixHostRoute(container string, h *homeNet) error {
 		return err
 	}
 	gw := net.ParseIP(f[1])
+	udpPorts := publishedUDP(container)
 	return inContainerNet(container, func() error {
 		routes, err := netlink.RouteGet(gw)
 		if err != nil || len(routes) == 0 {
@@ -445,17 +446,79 @@ func fixHostRoute(container string, h *homeNet) error {
 			return err
 		}
 		rules, _ := netlink.RuleList(netlink.FAMILY_V4)
+		hasSrc := false
+		hasPort := map[uint16]bool{}
 		for _, r := range rules {
-			if r.Table == table && r.Src != nil && r.Src.IP.Equal(ip) {
-				return nil
+			if r.Table != table {
+				continue
+			}
+			if r.Src != nil && r.Src.IP.Equal(ip) {
+				hasSrc = true
+			}
+			if r.Sport != nil && r.IPProto == unix.IPPROTO_UDP {
+				hasPort[r.Sport.Start] = true
 			}
 		}
-		rule := netlink.NewRule()
-		rule.Src = &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)}
-		rule.Table = table
-		rule.Priority = 100
-		return netlink.RuleAdd(rule)
+		if !hasSrc {
+			rule := netlink.NewRule()
+			rule.Src = &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)}
+			rule.Table = table
+			rule.Priority = 100
+			if err := netlink.RuleAdd(rule); err != nil {
+				return err
+			}
+		}
+		// UDP needs more: game servers and the like answer from a socket that isn't
+		// tied to one address, so the source of each answer is picked by where it goes.
+		// A player on the home network would get it from the app's own home address
+		// while they sent to the mini PC's, and drop it. Answers from the app's
+		// published UDP ports always go back the private way, so they come from the
+		// mini PC's address, which is where players (and port forwards) send them.
+		for _, port := range udpPorts {
+			if hasPort[port] {
+				continue
+			}
+			rule := netlink.NewRule()
+			rule.IPProto = unix.IPPROTO_UDP
+			rule.Sport = netlink.NewRulePortRange(port, port)
+			rule.Table = table
+			rule.Priority = 99
+			if err := netlink.RuleAdd(rule); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+// publishedUDP lists the container's UDP ports that are published on the mini PC.
+func publishedUDP(container string) []uint16 {
+	out, err := exec.Command("docker", "inspect", "-f", `{{range $p, $b := .HostConfig.PortBindings}}{{if $b}}{{$p}} {{end}}{{end}}`, container).Output()
+	if err != nil {
+		return nil
+	}
+	var ports []uint16
+	for _, f := range strings.Fields(string(out)) {
+		num, proto, ok := strings.Cut(f, "/")
+		if !ok || proto != "udp" {
+			continue
+		}
+		if lo, hi, isRange := strings.Cut(num, "-"); isRange {
+			a, err1 := strconv.Atoi(lo)
+			z, err2 := strconv.Atoi(hi)
+			if err1 != nil || err2 != nil || z < a || z-a > 1000 {
+				continue
+			}
+			for p := a; p <= z; p++ {
+				ports = append(ports, uint16(p))
+			}
+			continue
+		}
+		if p, err := strconv.Atoi(num); err == nil && p > 0 && p < 65536 {
+			ports = append(ports, uint16(p))
+		}
+	}
+	return ports
 }
 
 // KeepLAN keeps the apps' home network addresses alive: it renews them in

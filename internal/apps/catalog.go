@@ -83,6 +83,7 @@ type StoreApp struct {
 	images      []string // what it runs, for telling the same app in another catalog
 	discovery   []int    // UDP ports its own apps look for it on
 	fixedPort   int      // its page is on this port, whatever ZeroOS would pick
+	catPort     int      // the port the catalog gives its page (Runtipi gives each app its own)
 }
 
 // FolderNeed is a big-files folder the app wants (from the NAS, usually).
@@ -343,6 +344,7 @@ func (cat *Catalog) loadDir(apps map[string]*StoreApp, root, catalog string) {
 		if a.Form == nil {
 			a.Form = []FormField{}
 		}
+		a.catPort = rc.Port
 		plan, err := loadCompose(dir)
 		if err != nil {
 			continue // a format we can't run yet

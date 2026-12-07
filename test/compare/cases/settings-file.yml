@@ -1,0 +1,15 @@
+# Settings from a separate file, a named volume, a relative folder and a variable.
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "8089:80"
+    env_file: settings.env
+    environment:
+      SITE_NAME: ${SITE_NAME}
+      MODE: ${MODE:-prod}
+    volumes:
+      - ./conf:/etc/nginx/extra
+      - html:/usr/share/nginx/html
+volumes:
+  html:

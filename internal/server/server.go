@@ -48,7 +48,9 @@ type ctxKey int
 const userKey ctxKey = 1
 
 func New(c *core.Core, a *auth.Auth, cat *apps.Catalog, m *apps.Manager, st *storage.Storage, p *playit.Playit, web fs.FS) *Server {
-	return &Server{C: c, Auth: a, Cat: cat, Apps: m, Store: st, Playit: p, Web: web, sys: newSysStats()}
+	s := &Server{C: c, Auth: a, Cat: cat, Apps: m, Store: st, Playit: p, Web: web, sys: newSysStats()}
+	m.Tunnels = &appTunnels{s: s}
+	return s
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -213,6 +215,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/apps/{id}/gpu", s.needApp("app.settings", s.appGPU))
 	mux.HandleFunc("PUT /api/apps/{id}/lan", s.needApp("app.settings", s.appLAN))
 	mux.HandleFunc("PUT /api/apps/{id}/share", s.needApp("app.share", s.appShare))
+	mux.HandleFunc("PUT /api/apps/{id}/net", s.needApp("app.share", s.appNet))
 	mux.HandleFunc("POST /api/apps/{id}/update", s.needApp("app.update", s.appUpdate))
 	mux.HandleFunc("POST /api/apps/{id}/check", s.needApp("app.update", s.appCheck))
 	mux.HandleFunc("POST /api/apps/{id}/undo", s.needApp("app.update", s.appUndo))
@@ -343,7 +346,9 @@ func (s *Server) Run(ctx context.Context) error {
 // background: NAS reconnects, keeping apps in step with the NAS, store sync, tunnel addresses.
 func (s *Server) background(ctx context.Context) {
 	s.Apps.Recover()
-	go s.Store.KeepConnected(ctx, s.Apps.Reconcile)
+	s.migrateSharing()
+	go s.Apps.KeepForwards()
+	go s.Store.KeepConnected(ctx, s.Apps.NASBack)
 	go s.Apps.KeepDiscovery()
 	go s.Apps.KeepLAN()
 	go func() {
@@ -377,7 +382,6 @@ func (s *Server) background(ctx context.Context) {
 			return
 		case <-tick.C:
 			n++
-			s.Apps.Reconcile()
 			if n%4 == 0 {
 				s.Apps.BackupTick()
 				s.Playit.Refresh()

@@ -81,6 +81,10 @@ func main() {
 		err = verify(cfg, args[1:])
 	case "verify-merge":
 		err = verifyMerge(args[1:])
+	case "mount-nas":
+		err = mountNAS(cfg)
+	case "_portmap": // asks the router to forward ports; run by ZeroOS from inside an app's network
+		apps.PortMapMain(args[1:])
 	case "version", "--version", "-v":
 		fmt.Println(core.Version)
 	case "help", "--help", "-h":
@@ -108,6 +112,7 @@ func serve(cfg core.Config) error {
 	cat := apps.NewCatalog(c)
 	mgr := apps.NewManager(c, cat, st)
 	p := playit.New(c)
+	installNASUnit()
 	srv := server.New(c, a, cat, mgr, st, p, web.FS())
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -561,4 +566,78 @@ func verifyMerge(args []string) error {
 		return os.WriteFile(report, []byte(text), 0o644)
 	}
 	return nil
+}
+
+// nasUnit connects the NAS shares at start-up before Docker starts the apps,
+// so apps with folders on the NAS find them there from the start.
+const nasUnit = `[Unit]
+Description=ZeroOS: connect the NAS shares before Docker starts the apps
+After=network-online.target
+Wants=network-online.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=%s mount-nas
+TimeoutStartSec=100
+
+[Install]
+WantedBy=docker.service
+`
+
+// installNASUnit puts the unit in place (and keeps it pointing at this ZeroOS).
+func installNASUnit() {
+	if _, err := os.Stat("/run/systemd/system"); err != nil || os.Geteuid() != 0 {
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	want := fmt.Sprintf(nasUnit, self)
+	const path = "/etc/systemd/system/zeroos-nas.service"
+	if b, err := os.ReadFile(path); err == nil && string(b) == want {
+		return
+	}
+	if os.WriteFile(path, []byte(want), 0o644) != nil {
+		return
+	}
+	_ = exec.Command("systemctl", "daemon-reload").Run()
+	_ = exec.Command("systemctl", "enable", "zeroos-nas.service").Run()
+}
+
+// mountNAS connects every NAS share, waiting up to a minute and a half for the
+// network and the NAS at start-up. It never fails: Docker starts afterwards anyway.
+func mountNAS(cfg core.Config) error {
+	c, err := core.Open(cfg)
+	if err != nil {
+		fmt.Println("! ZeroOS's settings couldn't be read:", err)
+		return nil
+	}
+	st := storage.New(c)
+	end := time.Now().Add(90 * time.Second)
+	for {
+		shares, err := st.Shares()
+		if err != nil {
+			return nil
+		}
+		left := 0
+		for _, sh := range shares {
+			if sh.Connected {
+				continue
+			}
+			if err := st.Reconnect(sh.ID); err != nil {
+				left++
+				if time.Now().After(end) {
+					fmt.Printf("! %s isn't reachable: %v\n", sh.Name, err)
+				}
+			} else {
+				fmt.Println("✓ Connected", sh.Name)
+			}
+		}
+		if left == 0 || time.Now().After(end) {
+			return nil
+		}
+		time.Sleep(5 * time.Second)
+	}
 }

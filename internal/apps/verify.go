@@ -131,7 +131,7 @@ func (m *Manager) Verify(storeID string) VerifyResult {
 			return done(fmt.Sprintf("%d of its %d parts don't keep running", broken, total))
 		}
 		why := "its page doesn't answer"
-		if resp, err := probeClient(8 * time.Second).Get(a.LocalURL()); err != nil {
+		if resp, err := probeClient(8 * time.Second).Get(m.localURL(a)); err != nil {
 			why += " (" + err.Error() + ")"
 		} else {
 			resp.Body.Close()

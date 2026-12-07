@@ -1,0 +1,1 @@
+docker logs zcompare-child 2>&1; docker rm -f zcompare-child >/dev/null 2>&1

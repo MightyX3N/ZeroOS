@@ -154,8 +154,7 @@ func localDigests(ref string) []string {
 func (m *Manager) appImages(id string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "compose", "-p", project(id), "--project-directory", m.appDir(id),
-		"-f", filepath.Join(m.appDir(id), "docker-compose.yml"), "config", "--images").Output()
+	out, err := composeCmd(ctx, append(m.composeArgs(id), "config", "--images")...).Output()
 	if err != nil {
 		return nil
 	}

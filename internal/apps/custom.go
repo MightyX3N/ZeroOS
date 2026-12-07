@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,12 +19,13 @@ import (
 
 // Your own apps, from a docker-compose.yml.
 //
-// A pasted compose file becomes an app like any other: an icon, Open, Share
-// online, updates with undo. ZeroOS changes as little as it can:
-//   - the port of the app's page goes on a free port ZeroOS picks
-//   - named volumes and relative folders land in the app's own folder on the SSD
-//   - other folders are asked for, with the folder picker
-// Everything else runs as written.
+// A pasted compose file becomes an app like any other: an icon, Open, its
+// address, updates with undo. It runs exactly as written, the way
+// "docker compose up -d" runs it in a folder of its own: same ports, same
+// folders, same everything. ZeroOS only adds, in a file of its own next to it
+// (see customOverride): its label, the app's own home address, the folders you
+// chose on the NAS for the ones written, and the app's address in the settings
+// you chose to tell it.
 
 // CustomPage says where the app's page is.
 type CustomPage struct {
@@ -67,10 +69,55 @@ type CustomFolder struct {
 type CustomCheck struct {
 	Services []string       `json:"services"` // "name (image)"
 	Ports    []CustomPort   `json:"ports"`
-	Folders  []CustomFolder `json:"folders"`  // asked for with the folder picker
+	Folders  []CustomFolder `json:"folders"`  // folders of this computer it names: kept, or swapped for one picked
 	Vars     []string       `json:"vars"`     // ${NAMES} the file expects to be filled in
 	Warnings []string       `json:"warnings"` // things it may do to the whole computer
 	HostNet  bool           `json:"hostNet"`  // a part runs on the computer's own network
+	Addr     []AddrSetting  `json:"addr"`     // settings that look like the app's own address
+	AddrVars []string       `json:"addrVars"` // ${NAMES} that look like the app's own address
+	Files    []string       `json:"files"`    // files it reads that aren't in a compose file (env_file)
+	Clashes  []PortClash    `json:"clashes"`  // ports another app has on this mini PC already
+}
+
+// AddrSetting is a setting in a compose file that holds the app's own address.
+type AddrSetting struct {
+	Service string `json:"service"`
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+}
+
+// addrName: settings named like these hold where the app itself is reached.
+var addrName = regexp.MustCompile(`(?i)(^|_)(URL|URI|DOMAIN|DOMAINS|HOST|HOSTNAME|ADDRESS|ADDR|ORIGIN|ORIGINS|BASE|ENDPOINT|SERVER_NAME|FQDN)(_|$)`)
+
+// notOwnAddr: ... unless they are about something else the app talks to.
+var notOwnAddr = regexp.MustCompile(`(?i)(DB|DATABASE|POSTGRES|PG|MYSQL|MARIADB|MONGO|REDIS|VALKEY|MEMCACHE|SMTP|MAIL|IMAP|LDAP|OLLAMA|OPENAI|S3|MINIO|ELASTIC|PROXY|UPSTREAM|BACKEND|API_BASE|WEBHOOK|DNS|NTP|MQTT|BROKER|AMQP|RABBIT|KAFKA|CACHE|SEARCH|TRACKER|PEER|REMOTE|DOCKER|CALLBACK|OAUTH|OIDC|AUTH|SSO|SENTRY|METRICS|OTEL|LOKI|PROMETHEUS|INFLUX|GOTIFY|NTFY|TURN|STUN|LISTEN|BIND|INTERNAL|LOCAL|PRIVATE)`)
+
+// looksLikeOwnAddress tells whether a written value is a web address or name
+// of this app (not another part of the same compose file).
+func looksLikeOwnAddress(v string, parts map[string]bool) bool {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.Contains(v, "$") || strings.ContainsAny(v, " ,;") {
+		return false
+	}
+	host := v
+	if i := strings.Index(host, "://"); i >= 0 {
+		host = host[i+3:]
+	}
+	if j := strings.IndexAny(host, "/?#"); j >= 0 {
+		host = host[:j]
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" || parts[host] {
+		return false
+	}
+	if host == "localhost" || net.ParseIP(host) != nil {
+		ip := net.ParseIP(host)
+		return ip == nil || !ip.IsUnspecified() // 0.0.0.0 is where it listens, not its address
+	}
+	return strings.Contains(host, ".") && !strings.HasSuffix(host, ".svc") && !strings.HasSuffix(host, ".internal")
 }
 
 // systemPath tells a path of the computer itself (left exactly as written)
@@ -164,12 +211,20 @@ func CheckCompose(text string) (*CustomCheck, map[string]any, error) {
 	if len(services) == 0 {
 		return nil, nil, errors.New("This compose file has no \"services:\" part, so there is nothing to run.")
 	}
-	for _, k := range []string{"include", "extends"} {
-		if _, ok := doc[k]; ok {
-			return nil, nil, fmt.Errorf("This compose file pulls in other files (\"%s:\"), which ZeroOS doesn't have. Paste one complete file.", k)
+	out := &CustomCheck{Services: []string{}, Ports: []CustomPort{}, Folders: []CustomFolder{}, Vars: []string{}, Warnings: []string{}, Addr: []AddrSetting{}, AddrVars: []string{}, Files: []string{}, Clashes: []PortClash{}}
+	parts := map[string]bool{}
+	for n, s := range services {
+		parts[n] = true
+		if sm, ok := s.(map[string]any); ok {
+			if cn, _ := sm["container_name"].(string); cn != "" {
+				parts[cn] = true
+			}
+			if hn, _ := sm["hostname"].(string); hn != "" {
+				parts[hn] = true
+			}
 		}
 	}
-	out := &CustomCheck{Services: []string{}, Ports: []CustomPort{}, Folders: []CustomFolder{}, Vars: []string{}, Warnings: []string{}}
+	seenFile := map[string]bool{}
 	names := make([]string, 0, len(services))
 	for n := range services {
 		names = append(names, n)
@@ -183,20 +238,63 @@ func CheckCompose(text string) (*CustomCheck, map[string]any, error) {
 			return nil, nil, fmt.Errorf("The part \"%s\" in this compose file is empty.", n)
 		}
 		img, _ := svc["image"].(string)
-		if _, ok := svc["build"]; ok && img == "" {
-			return nil, nil, fmt.Errorf("The part \"%s\" has to be built from source code (\"build:\"), which isn't in a compose file. ZeroOS runs ready-made images: use a file that has \"image:\" for every part.", n)
+		_, builds := svc["build"]
+		_, extends := svc["extends"]
+		if img == "" && !builds && !extends {
+			return nil, nil, fmt.Errorf("The part \"%s\" has no \"image:\", so there is nothing to run.", n)
 		}
-		if img == "" {
-			return nil, nil, fmt.Errorf("The part \"%s\" has no \"image:\", so ZeroOS doesn't know what to run.", n)
+		switch {
+		case img != "" && builds:
+			out.Services = append(out.Services, fmt.Sprintf("%s (%s, or built from its source code if it can't be downloaded)", n, img))
+		case img != "":
+			out.Services = append(out.Services, fmt.Sprintf("%s (%s)", n, img))
+		case builds:
+			out.Services = append(out.Services, fmt.Sprintf("%s (built from its source code)", n))
+		default:
+			out.Services = append(out.Services, n)
 		}
-		delete(svc, "build")
-		if _, ok := svc["env_file"]; ok {
-			return nil, nil, fmt.Errorf("The part \"%s\" reads its settings from a separate file (\"env_file:\"), which ZeroOS doesn't have. Put those lines under \"environment:\" instead.", n)
+		// files it reads its settings from, which a pasted compose file doesn't bring
+		var envFiles []any
+		switch e := svc["env_file"].(type) {
+		case string:
+			envFiles = []any{e}
+		case []any:
+			envFiles = e
 		}
-		if _, ok := svc["extends"]; ok {
-			return nil, nil, fmt.Errorf("The part \"%s\" builds on another file (\"extends:\"), which ZeroOS doesn't have. Paste one complete file.", n)
+		for _, ef := range envFiles {
+			path := ""
+			switch x := ef.(type) {
+			case string:
+				path = x
+			case map[string]any:
+				path, _ = x["path"].(string)
+			}
+			if path != "" && !strings.HasPrefix(path, "/") && !seenFile[path] {
+				seenFile[path] = true
+				out.Files = append(out.Files, path)
+			}
 		}
-		out.Services = append(out.Services, fmt.Sprintf("%s (%s)", n, img))
+		if env := svc["environment"]; env != nil {
+			var keys []string
+			switch e := env.(type) {
+			case map[string]any:
+				for k := range e {
+					keys = append(keys, k)
+				}
+			case []any:
+				for _, x := range e {
+					k, _, _ := strings.Cut(fmt.Sprint(x), "=")
+					keys = append(keys, k)
+				}
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				v, _ := envValue(env, k)
+				if addrName.MatchString(k) && !notOwnAddr.MatchString(k) && looksLikeOwnAddress(v, parts) {
+					out.Addr = append(out.Addr, AddrSetting{Service: n, Key: k, Value: v})
+				}
+			}
+		}
 		if nm, _ := svc["network_mode"].(string); nm == "host" {
 			out.HostNet = true
 			warn["A part of it runs directly on this mini PC's network, so it can use any port."] = true
@@ -251,6 +349,9 @@ func CheckCompose(text string) (*CustomCheck, map[string]any, error) {
 		}
 		seen[name] = true
 		out.Vars = append(out.Vars, name)
+		if addrName.MatchString(name) && !notOwnAddr.MatchString(name) {
+			out.AddrVars = append(out.AddrVars, name)
+		}
 	}
 	return out, doc, nil
 }
@@ -281,8 +382,12 @@ type CustomRequest struct {
 	Name    string            `json:"name"`
 	Compose string            `json:"compose"`
 	Page    CustomPage        `json:"page"`
-	Folders map[string]Picked `json:"folders"`
+	Folders map[string]Picked `json:"folders"` // only the folders swapped for another one; the rest stay as written
 	Env     map[string]string `json:"env"`
+	Files   map[string]string `json:"files"`   // the files it reads its settings from, by name
+	Net     string            `json:"net"`     // how it is reached: home, playit or forward
+	Tell    []string          `json:"tell"`    // settings ("part/NAME") that are given its address
+	Outside []string          `json:"outside"` // the ports reached from outside (none given: all)
 }
 
 // writeCustomRecipe writes a custom app's recipe (its compose file and what ZeroOS adds to it).
@@ -295,8 +400,38 @@ func writeCustomRecipe(dir, id string, req CustomRequest) error {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), cfg, 0o644); err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(dir, "files.json"))
+	if len(req.Files) > 0 {
+		b, _ := json.Marshal(req.Files)
+		if err := os.WriteFile(filepath.Join(dir, "files.json"), b, 0o600); err != nil {
+			return err
+		}
+	}
 	_ = os.Remove(filepath.Join(dir, "docker-compose.json"))
 	return os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte(req.Compose), 0o644)
+}
+
+// writeProjectFiles puts the files an app's compose file reads (env_file) in
+// its folder, as they were given.
+func writeProjectFiles(recipe, project string) error {
+	b, err := os.ReadFile(filepath.Join(recipe, "files.json"))
+	if err != nil {
+		return nil
+	}
+	var files map[string]string
+	if json.Unmarshal(b, &files) != nil {
+		return nil
+	}
+	for name, text := range files {
+		p := filepath.Join(project, filepath.Clean("/"+name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // readCustom reads a recipe's custom part, if it is a custom app's recipe.
@@ -330,11 +465,30 @@ func (m *Manager) prepareCustom(req *CustomRequest, appID string) (*CustomCheck,
 			return nil, nil, fmt.Errorf("Fill in \"%s\". The compose file expects it.", v)
 		}
 	}
+	for _, f := range chk.Files {
+		if _, ok := req.Files[f]; !ok {
+			return nil, nil, fmt.Errorf("Paste what goes in %s. The compose file reads its settings from it.", f)
+		}
+	}
+	for name := range req.Files {
+		known := false
+		for _, f := range chk.Files {
+			known = known || f == name
+		}
+		if !known {
+			delete(req.Files, name)
+		}
+	}
+	switch req.Net {
+	case "", NetHome, NetPlayit, NetForward:
+	default:
+		return nil, nil, errors.New("Choose how people reach the app.")
+	}
 	folders := map[string]Picked{}
 	for _, f := range chk.Folders {
 		p, ok := req.Folders[f.Key]
 		if !ok || p.Root == "" {
-			p = Picked{Root: "local", Path: "/" + appID + "/" + filepath.Base(f.Key)}
+			continue // stays as written
 		}
 		if _, err := m.st.Resolve(p.Root, p.Path); err != nil {
 			return nil, nil, err
@@ -371,23 +525,15 @@ func (m *Manager) InstallCustom(req CustomRequest, userID int64) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	port := 0
-	switch req.Page.Kind {
-	case "fixed":
-		port = req.Page.Port
-		if m.portTaken(port, id) {
-			return nil, fmt.Errorf("Port %d is already the page of another app.", port)
-		}
-	default:
-		if port, err = m.freePort(); err != nil {
-			return nil, err
-		}
+	port := customPagePort(req.Compose, req.Page)
+	if req.Page.Kind == "fixed" && m.portTaken(port, id) {
+		return nil, fmt.Errorf("Port %d is already the page of another app.", port)
 	}
 	// the recipe waits next to the app's folder until the install picks it up
 	if err := writeCustomRecipe(filepath.Join(m.appDir(id), "recipe.new"), id, req); err != nil {
 		return nil, err
 	}
-	settings, _ := json.Marshal(AppSettings{Env: cleanEnv(req.Env), Desired: "running", Version: "custom"})
+	settings, _ := json.Marshal(AppSettings{Env: cleanEnv(req.Env), Desired: "running", Version: "custom", Net: req.Net, Tell: req.Tell, Outside: req.Outside})
 	fj, _ := json.Marshal(folders)
 	if _, err := m.c.DB.Exec(`INSERT INTO apps(id,store_id,catalog,name,port,state,settings,folders,installed_by,created) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		id, "custom", "custom", req.Name, port, "installing", string(settings), string(fj), userID, time.Now().Unix()); err != nil {
@@ -399,6 +545,29 @@ func (m *Manager) InstallCustom(req CustomRequest, userID int64) (*Job, error) {
 	m.mu.Unlock()
 	go m.runInstall(job, id)
 	return job, nil
+}
+
+// customPagePort is the port of this mini PC the app's page is on, as the
+// compose file writes it (0: it isn't published there).
+func customPagePort(compose string, page CustomPage) int {
+	switch page.Kind {
+	case "fixed":
+		return page.Port
+	case "port":
+		var doc map[string]any
+		if yaml.Unmarshal([]byte(compose), &doc) != nil {
+			return 0
+		}
+		services, _ := doc["services"].(map[string]any)
+		svc, _ := services[page.Service].(map[string]any)
+		ports, _ := svc["ports"].([]any)
+		for _, p := range ports {
+			if host, target, proto, ok := hostPortOf(p); ok && target == page.Port && proto == "tcp" && host > 0 {
+				return host
+			}
+		}
+	}
+	return 0
 }
 
 func cleanEnv(env map[string]string) map[string]string {
@@ -425,12 +594,21 @@ func (m *Manager) CustomSource(id string) (*CustomRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &CustomRequest{Name: a.Name, Compose: string(b), Page: cfg.Custom.Page, Folders: a.Folders, Env: a.Settings.Env}, nil
+	req := &CustomRequest{Name: a.Name, Compose: string(b), Page: cfg.Custom.Page, Folders: a.Folders, Env: a.Settings.Env, Net: a.NetOf(), Tell: a.Settings.Tell, Outside: a.Settings.Outside, Files: map[string]string{}}
+	if fb, err := os.ReadFile(filepath.Join(m.recipeDir(id), "files.json")); err == nil {
+		_ = json.Unmarshal(fb, &req.Files)
+	}
+	return req, nil
 }
 
 // EditCustom changes a custom app's compose file. It goes through the same
 // steps as an update: a copy first, put back if the new file doesn't start.
 func (m *Manager) EditCustom(id string, req CustomRequest, noUndo bool) (*Job, error) {
+	if req.Net == "" {
+		if a, err := m.Get(id); err == nil {
+			req.Net = a.NetOf()
+		}
+	}
 	a, err := m.Get(id)
 	if err != nil {
 		return nil, err
@@ -442,24 +620,22 @@ func (m *Manager) EditCustom(id string, req CustomRequest, noUndo bool) (*Job, e
 	if err != nil {
 		return nil, err
 	}
-	// folders already chosen keep their place unless picked again
+	// folders already chosen keep their place unless picked again (an empty
+	// root picked means: as written)
+	chk2, _, _ := CheckCompose(req.Compose)
 	for k, p := range a.Folders {
-		if _, again := req.Folders[k]; !again {
-			if _, still := folders[k]; still {
+		if _, again := req.Folders[k]; again {
+			continue
+		}
+		for _, f := range chk2.Folders {
+			if f.Key == k {
 				folders[k] = p
 			}
 		}
 	}
-	port := a.Port
-	if req.Page.Kind == "fixed" {
-		port = req.Page.Port
-		if m.portTaken(port, id) {
-			return nil, fmt.Errorf("Port %d is already the page of another app.", port)
-		}
-	} else if cur, _ := readCustom(m.recipeDir(id)); cur != nil && cur.Custom.Page.Kind == "fixed" {
-		if port, err = m.freePort(); err != nil {
-			return nil, err
-		}
+	port := customPagePort(req.Compose, req.Page)
+	if req.Page.Kind == "fixed" && m.portTaken(port, id) {
+		return nil, fmt.Errorf("Port %d is already the page of another app.", port)
 	}
 	if !noUndo {
 		need := dirSize(filepath.Join(m.appDir(id), "data"))
@@ -481,7 +657,7 @@ func (m *Manager) EditCustom(id string, req CustomRequest, noUndo bool) (*Job, e
 	go func() {
 		defer m.unlock(id)
 		defer os.RemoveAll(staged)
-		m.runUpdate(job, id, noUndo, &recipeChange{dir: staged, name: req.Name, port: port, folders: folders, env: cleanEnv(req.Env)})
+		m.runUpdate(job, id, noUndo, &recipeChange{dir: staged, name: req.Name, port: port, folders: folders, env: cleanEnv(req.Env), tell: req.Tell, net: req.Net, outside: req.Outside})
 	}()
 	return job, nil
 }
@@ -493,4 +669,7 @@ type recipeChange struct {
 	port    int
 	folders map[string]Picked
 	env     map[string]string
+	tell    []string
+	net     string
+	outside []string
 }

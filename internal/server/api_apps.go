@@ -25,7 +25,9 @@ type deskApp struct {
 	Perms   []string `json:"perms"`
 	Shared  bool     `json:"shared"`
 	NoGUI   bool     `json:"noGui"`
-	Update  string   `json:"update,omitempty"` // a newer version in the store, for people who may update it
+	Update  string   `json:"update,omitempty"`  // a newer version in the store, for people who may update it
+	Address string   `json:"address,omitempty"` // where it is reached at home
+	Net     string   `json:"net"`               // how it is reached: home, playit or forward
 }
 
 func (s *Server) visibleApps(u *auth.User) []*apps.App {
@@ -71,7 +73,17 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	list := []deskApp{}
 	attention := []map[string]string{}
 	for _, a := range s.visibleApps(u) {
-		da := deskApp{ID: a.ID, StoreID: a.StoreID, Name: a.Name, State: a.State, Problem: a.Problem, Perms: s.Auth.AppPermsFor(u, a.ID), Shared: shared[a.ID], NoGUI: a.NoGUI}
+		da := deskApp{ID: a.ID, StoreID: a.StoreID, Name: a.Name, State: a.State, Problem: a.Problem, Perms: s.Auth.AppPermsFor(u, a.ID), Shared: shared[a.ID] || a.NetOf() != apps.NetHome, NoGUI: a.NoGUI, Net: a.NetOf()}
+		if n := s.Apps.Network(a); n.Address.Home != "" {
+			da.Address = strings.TrimPrefix(strings.TrimPrefix(n.Address.Home, "http://"), "https://")
+		} else {
+			for _, p := range n.Ports {
+				if p.Home != "" {
+					da.Address = p.Home
+					break
+				}
+			}
+		}
 		if up := s.Apps.UpdateFor(a); up != nil && s.Auth.CanApp(u, a.ID, "app.update") {
 			da.Update = up.To
 			if up.Build {
@@ -140,7 +152,8 @@ func (s *Server) storeApp(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "That app isn't in the store.")
 		return
 	}
-	ok(w, map[string]any{"app": a, "gpuAvailable": dirExists("/dev/dri")})
+	lanOn, _, lanWhy := s.Apps.LANStatus()
+	ok(w, map[string]any{"app": a, "gpuAvailable": dirExists("/dev/dri"), "ports": s.Apps.StorePorts(a), "lan": lanOn, "lanWhy": lanWhy, "playitLinked": s.Playit.Linked()})
 }
 
 func (s *Server) icon(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +199,10 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 	}
 	if sa.UsesDocker && !u.IsOwner {
 		fail(w, 403, "This app controls Docker on the whole server, so only the owner can install it.")
+		return
+	}
+	if in.Net == apps.NetPlayit && !s.Playit.Linked() {
+		fail(w, 400, "Link a playit account first, under Sharing online, or choose another way.")
 		return
 	}
 	job, err := s.Apps.Install(in, u.ID)
@@ -276,6 +293,7 @@ func (s *Server) appDetail(w http.ResponseWriter, r *http.Request) {
 		lan["ip"] = a.Settings.LAN.IP
 	}
 	out["lan"] = lan
+	out["net"] = s.Apps.Network(a)
 	if inStore {
 		out["store"] = map[string]any{"shortDesc": sa.ShortDesc, "version": sa.Version, "website": sa.Website, "verified": sa.Verified}
 	}
@@ -284,31 +302,33 @@ func (s *Server) appDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) appOpen(w http.ResponseWriter, r *http.Request) {
 	a, _ := s.Apps.Get(r.PathValue("id"))
+	n := s.Apps.Network(a)
 	if !isHomeHost(r.Host) {
-		// Away from home the mini PC's own address doesn't work: use the app's shared address.
+		// Away from home the app's home address doesn't work: use where it is reached from outside.
 		// A secure address made on playit.gg comes first.
 		if x := s.Playit.SecureFor(a.PublicPort()); x != nil && x.Problem == "" {
 			ok(w, map[string]any{"url": x.URL() + a.URLSuffix, "frameable": false, "remote": true, "noGui": a.NoGUI})
 			return
 		}
-		var addr string
-		_ = s.C.DB.QueryRow(`SELECT address FROM tunnels WHERE kind='app' AND app_id=?`, a.ID).Scan(&addr)
-		if addr == "" {
-			fail(w, 400, "To open "+a.Name+" away from home, turn on Share online for it first (right-click the app › Share online).")
+		if n.Way != apps.NetHome && n.Address.URL != "" && strings.Contains(n.Address.URL, "://") {
+			ok(w, map[string]any{"url": n.Address.URL + a.URLSuffix, "frameable": false, "remote": true, "noGui": a.NoGUI, "ownCert": a.HTTPS})
 			return
 		}
-		ok(w, map[string]any{"url": a.Scheme() + "://" + addr + a.URLSuffix, "frameable": false, "remote": true, "noGui": a.NoGUI, "ownCert": a.HTTPS})
+		fail(w, 400, a.Name+" is only reached at home. To open it from outside, choose playit or port forwarding on its Network tab.")
 		return
 	}
 	s.Apps.CheckScheme(a)
-	host := r.Host
-	if h, _, err := net.SplitHostPort(r.Host); err == nil {
-		host = h
+	url := n.Address.Home
+	if url == "" {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+		}
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		url = fmt.Sprintf("%s://%s:%d%s", a.Scheme(), host, a.Port, a.URLSuffix)
 	}
-	if strings.Contains(host, ":") {
-		host = "[" + host + "]"
-	}
-	url := fmt.Sprintf("%s://%s:%d%s", a.Scheme(), host, a.Port, a.URLSuffix)
 	// A page opened over https can't show a plain http app inside a window, and
 	// an app with a certificate of its own has to be let through by the browser first.
 	ok(w, map[string]any{"url": url, "frameable": r.TLS == nil && !a.HTTPS && s.Apps.Frameable(a), "noGui": a.NoGUI, "ownCert": a.HTTPS})
@@ -590,7 +610,9 @@ func (s *Server) customCheck(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	ok(w, chk)
+	chk.Clashes = s.Apps.Clashes(chk.Ports, r.URL.Query().Get("app"))
+	lanOn, _, lanWhy := s.Apps.LANStatus()
+	ok(w, map[string]any{"check": chk, "lan": lanOn, "lanWhy": lanWhy, "playitLinked": s.Playit.Linked()})
 }
 
 func (s *Server) customInstall(w http.ResponseWriter, r *http.Request) {
@@ -598,6 +620,10 @@ func (s *Server) customInstall(w http.ResponseWriter, r *http.Request) {
 	var in apps.CustomRequest
 	if err := readJSON(r, &in); err != nil {
 		failErr(w, err)
+		return
+	}
+	if in.Net == apps.NetPlayit && !s.Playit.Linked() {
+		fail(w, 400, "Link a playit account first, under Sharing online, or choose another way.")
 		return
 	}
 	job, err := s.Apps.InstallCustom(in, u.ID)

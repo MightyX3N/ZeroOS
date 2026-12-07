@@ -295,7 +295,7 @@ function newVersionCheck(v) {
 // The page says what it shows (w.watch: addresses to ask, or functions), and is drawn again
 // when an answer changes. Never while you are busy in it: typing, a half-filled form,
 // or an open dialog or menu.
-const appsSig = () => JSON.stringify(S.apps.map((a) => [a.id, a.storeId, a.state, a.name, a.shared, a.update]));
+const appsSig = () => JSON.stringify(S.apps.map((a) => [a.id, a.storeId, a.state, a.name, a.shared, a.update, a.address, a.net]));
 function winBusy(w) {
   if ($('#layer').children.length) return true;
   const ae = document.activeElement;
@@ -406,7 +406,7 @@ function openPalette(start) {
       if (!a.noGui && a.perms.includes('app.open')) out.push({ t: a.name, s: 'Open', i: icon(a.storeId, a.name), run: () => openApp(a.id) });
       out.push({ t: a.name + ' settings', s: 'App', i: icon(a.storeId, a.name), run: () => openAppSettings(a.id) });
       if (a.perms.includes('app.power')) out.push({ t: 'Restart ' + a.name, s: 'Action', i: icon(a.storeId, a.name), run: () => appAction(a.id, 'restart', 'Restarting ' + a.name + '…') });
-      if (a.perms.includes('app.share')) out.push({ t: 'Share ' + a.name + ' online', s: 'Action', i: icon(a.storeId, a.name), run: () => openAppSettings(a.id, 'sharing') });
+      if (a.perms.includes('app.share')) out.push({ t: 'Share ' + a.name + ' online', s: 'Action', i: icon(a.storeId, a.name), run: () => openAppSettings(a.id, 'network') });
     }
     for (const [k, label, show] of NAV()) if (show) out.push({ t: label, s: 'Page', i: k === 'store' ? sysIcon(SVG.store, '#15191F') : gear, run: () => go('#/' + (k === 'home' ? '' : k)) });
     out.push({ t: 'Profile and password', s: 'Page', i: gear, run: () => go('#/profile') });

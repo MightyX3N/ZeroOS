@@ -406,14 +406,18 @@ func (m *Manager) lanContainer(id string) string {
 	return ""
 }
 
-// fixHostRoute keeps an app on the home network reachable the old ways too.
+// fixHostRoute sets up the ways in and out of an app on the home network.
 //
-// Its answers to visitors who came through the mini PC's own address (the
-// page on ZeroOS's port) have to go back the way they came, through the
-// private network, not out of its own card on the home network: the visitor
-// would throw away an answer from an address it never asked. And the app has
-// to reach the mini PC itself (ZeroOS, other apps' pages) the private way,
-// because a macvlan card can't talk to the computer it sits on.
+// Its own address is its address: what it sends to the internet goes out
+// through the router from there (so ports the router forwards to it work),
+// and devices at home talk to it there directly.
+//
+// It can still be reached through the mini PC as well (ports on the mini PC,
+// and playit's agent): answers to that come from its private network address,
+// and have to go back the private way, not out of its own card on the home
+// network, where the visitor would throw away an answer from an address it
+// never asked. And the app reaches the mini PC itself the private way, because
+// a card on the home network can't talk to the computer it sits on.
 func fixHostRoute(container string, h *homeNet) error {
 	out, err := exec.Command("docker", "inspect", "-f", `{{range $k, $v := .NetworkSettings.Networks}}{{if ne $k "`+lanNet+`"}}{{$v.IPAddress}}/{{$v.IPPrefixLen}} {{$v.Gateway}} {{end}}{{end}}`, container).Output()
 	if err != nil {
@@ -428,15 +432,24 @@ func fixHostRoute(container string, h *homeNet) error {
 		return err
 	}
 	gw := net.ParseIP(f[1])
-	udpPorts := publishedUDP(container)
-	return inContainerNet(container, func() error {
+	privIf := ""
+	err = inContainerNet(container, func() error {
 		routes, err := netlink.RouteGet(gw)
 		if err != nil || len(routes) == 0 {
 			return fmt.Errorf("no way to the private network: %v", err)
 		}
 		link := routes[0].LinkIndex
+		if l, err := netlink.LinkByIndex(link); err == nil {
+			privIf = l.Attrs().Name
+		}
 		if err := netlink.RouteReplace(&netlink.Route{Dst: &net.IPNet{IP: h.HostIP, Mask: net.CIDRMask(32, 32)}, Gw: gw, LinkIndex: link}); err != nil {
 			return err
+		}
+		// out to the internet through the router, from its own address
+		if r, err := netlink.RouteGet(h.Gateway); err == nil && len(r) > 0 && r[0].LinkIndex != link {
+			if err := netlink.RouteReplace(&netlink.Route{Gw: h.Gateway, LinkIndex: r[0].LinkIndex}); err != nil {
+				return err
+			}
 		}
 		const table = 100
 		if err := netlink.RouteReplace(&netlink.Route{Dst: private, LinkIndex: link, Scope: netlink.SCOPE_LINK, Table: table}); err != nil {
@@ -447,7 +460,6 @@ func fixHostRoute(container string, h *homeNet) error {
 		}
 		rules, _ := netlink.RuleList(netlink.FAMILY_V4)
 		hasSrc := false
-		hasPort := map[uint16]bool{}
 		for _, r := range rules {
 			if r.Table != table {
 				continue
@@ -455,8 +467,10 @@ func fixHostRoute(container string, h *homeNet) error {
 			if r.Src != nil && r.Src.IP.Equal(ip) {
 				hasSrc = true
 			}
+			// Older ZeroOS sent UDP answers of published ports the private way
+			// always, which breaks players reaching the app on its own address.
 			if r.Sport != nil && r.IPProto == unix.IPPROTO_UDP {
-				hasPort[r.Sport.Start] = true
+				_ = netlink.RuleDel(&r)
 			}
 		}
 		if !hasSrc {
@@ -468,19 +482,14 @@ func fixHostRoute(container string, h *homeNet) error {
 				return err
 			}
 		}
-		// UDP needs more: game servers and the like answer from a socket that isn't
-		// tied to one address, so the source of each answer is picked by where it goes.
-		// A player on the home network would get it from the app's own home address
-		// while they sent to the mini PC's, and drop it. Answers from the app's
-		// published UDP ports always go back the private way, so they come from the
-		// mini PC's address, which is where players (and port forwards) send them.
-		for _, port := range udpPorts {
-			if hasPort[port] {
-				continue
-			}
+		hasMark := false
+		for _, r := range rules {
+			hasMark = hasMark || (r.Table == table && r.Mark == lanMark)
+		}
+		if !hasMark {
 			rule := netlink.NewRule()
-			rule.IPProto = unix.IPPROTO_UDP
-			rule.Sport = netlink.NewRulePortRange(port, port)
+			rule.Mark = lanMark
+			rule.Mask = &markMask
 			rule.Table = table
 			rule.Priority = 99
 			if err := netlink.RuleAdd(rule); err != nil {
@@ -489,36 +498,56 @@ func fixHostRoute(container string, h *homeNet) error {
 		}
 		return nil
 	})
+	if err != nil || privIf == "" {
+		return err
+	}
+	// UDP: a game server answers from a socket that isn't tied to one address,
+	// so the address it answers from is picked by where the answer goes. A player
+	// at home who came in through the mini PC's address would get the answer from
+	// the app's own address and throw it away. So what comes in the private way is
+	// remembered, handed to the app on its own address, and answered the private
+	// way, from where it was sent to. What comes to its own address is answered
+	// from there, as usual.
+	return containerFirewall(container, [][]string{
+		{"-t", "mangle", "PREROUTING", "-i", privIf, "-j", "CONNMARK", "--set-xmark", fmt.Sprintf("0x%x/0x%x", lanMark, markMask)},
+		{"-t", "mangle", "OUTPUT", "-j", "CONNMARK", "--restore-mark", "--nfmask", fmt.Sprintf("0x%x", markMask), "--ctmask", fmt.Sprintf("0x%x", markMask)},
+		// (what comes from this computer itself, like playit's agent, is answered from the private address anyway)
+		{"-t", "nat", "PREROUTING", "-i", privIf, "-p", "udp", "!", "-s", private.String(), "-d", ip.String(), "-j", "DNAT", "--to-destination", lanAddrOf(container)},
+	})
 }
 
-// publishedUDP lists the container's UDP ports that are published on the mini PC.
-func publishedUDP(container string) []uint16 {
-	out, err := exec.Command("docker", "inspect", "-f", `{{range $p, $b := .HostConfig.PortBindings}}{{if $b}}{{$p}} {{end}}{{end}}`, container).Output()
+const lanMark = 0x5a
+
+var markMask uint32 = 0xff
+
+// containerFirewall adds firewall rules inside a container's network, once.
+func containerFirewall(container string, rules [][]string) error {
+	pid, err := exec.Command("docker", "inspect", "-f", "{{.State.Pid}}", container).Output()
 	if err != nil {
-		return nil
+		return err
 	}
-	var ports []uint16
-	for _, f := range strings.Fields(string(out)) {
-		num, proto, ok := strings.Cut(f, "/")
-		if !ok || proto != "udp" {
+	p := strings.TrimSpace(string(pid))
+	for _, r := range rules {
+		if len(r) > 0 && r[len(r)-1] == "" {
+			continue // nothing to add (no own address)
+		}
+		table, chain, rest := r[1], r[2], r[3:]
+		check := append([]string{"-t", p, "-n", "iptables", "-t", table, "-C", chain}, rest...)
+		if exec.Command("nsenter", check...).Run() == nil {
 			continue
 		}
-		if lo, hi, isRange := strings.Cut(num, "-"); isRange {
-			a, err1 := strconv.Atoi(lo)
-			z, err2 := strconv.Atoi(hi)
-			if err1 != nil || err2 != nil || z < a || z-a > 1000 {
-				continue
-			}
-			for p := a; p <= z; p++ {
-				ports = append(ports, uint16(p))
-			}
-			continue
-		}
-		if p, err := strconv.Atoi(num); err == nil && p > 0 && p < 65536 {
-			ports = append(ports, uint16(p))
+		add := append([]string{"-t", p, "-n", "iptables", "-t", table, "-A", chain}, rest...)
+		if out, err := exec.Command("nsenter", add...).CombinedOutput(); err != nil {
+			return fmt.Errorf("firewall rule in the app's network: %s", strings.TrimSpace(string(out)))
 		}
 	}
-	return ports
+	return nil
+}
+
+// lanAddrOf is the container's own address on the home network.
+func lanAddrOf(container string) string {
+	out, _ := exec.Command("docker", "inspect", "-f", `{{with index .NetworkSettings.Networks "`+lanNet+`"}}{{.IPAddress}}{{end}}`, container).Output()
+	return strings.TrimSpace(string(out))
 }
 
 // KeepLAN keeps the apps' home network addresses alive: it renews them in

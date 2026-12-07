@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -181,8 +182,11 @@ type buildInput struct {
 	UsesNAS   bool              // ZeroOS starts it itself, after the NAS is connected
 	GPU       bool              // pass the graphics chip in
 	RenderGID int
-	Custom    *customInfo // set for an app of your own: its compose file is kept as written where possible
-	LAN       *LANLease   // the main part's address on the home network
+	Custom    *customInfo                  // set for an app of your own: its compose file runs as written
+	LAN       *LANLease                    // the main part's address on the home network
+	Off       map[string]bool              // ports (portKey) left off the mini PC: another app has them there
+	Extra     map[string][]string          // per part: ports added for playit, on this computer only
+	Tell      map[string]map[string]string // per part: settings that tell the app its address
 }
 
 var varRe = regexp.MustCompile(`\$\{([A-Za-z0-9_]+)(:-[^}]*)?\}`)
@@ -225,21 +229,20 @@ func (in buildInput) insidePath(cp string) string {
 // dirsToCreate lists the app's own SSD folders, so they exist with the right owner.
 func (p *composePlan) dirsToCreate(in buildInput) []string {
 	var out []string
+	if in.Custom != nil {
+		// Docker makes the folders written in the file itself, as it would anywhere.
+		for _, name := range p.namedVolumes() {
+			out = append(out, in.volumeDir(name))
+		}
+		return out
+	}
 	for _, hp := range p.hostPaths() {
 		real := in.hostPath(hp)
-		if in.Custom != nil {
-			real = in.customPath(hp)
-		}
 		if strings.HasPrefix(real, in.DataDir) {
 			// files like ".../config.yml" are created by the app itself
 			if filepath.Ext(real) == "" || strings.HasSuffix(hp, "/") {
 				out = append(out, real)
 			}
-		}
-	}
-	if in.Custom != nil {
-		for _, name := range p.namedVolumes() {
-			out = append(out, in.volumeDir(name))
 		}
 	}
 	return out
@@ -251,13 +254,20 @@ func (in buildInput) volumeDir(name string) string {
 	return filepath.Join(in.DataDir, "volumes", name)
 }
 
-// namedVolumes lists the compose file's own named volumes (not ones made elsewhere).
+// namedVolumes lists the compose file's own plain named volumes (not ones
+// made elsewhere, and not ones with a storage driver of their own).
 func (p *composePlan) namedVolumes() []string {
 	var out []string
 	vols, _ := p.yamlDoc["volumes"].(map[string]any)
 	for name, v := range vols {
 		if vm, ok := v.(map[string]any); ok {
 			if ext, has := vm["external"]; has && ext != false {
+				continue
+			}
+			if _, has := vm["driver_opts"]; has {
+				continue
+			}
+			if d, _ := vm["driver"].(string); d != "" && d != "local" {
 				continue
 			}
 		}
@@ -269,6 +279,9 @@ func (p *composePlan) namedVolumes() []string {
 
 // Build returns the docker-compose.yml content.
 func (p *composePlan) Build(in buildInput) ([]byte, error) {
+	if in.Custom != nil {
+		return yaml.Marshal(p.customOverride(in))
+	}
 	main := p.lanService(in)
 	var doc map[string]any
 	if p.yamlDoc != nil {
@@ -279,6 +292,7 @@ func (p *composePlan) Build(in buildInput) ([]byte, error) {
 	if in.LAN != nil && main != "" {
 		joinLAN(doc, main, in.LAN)
 	}
+	applyPorts(doc, in)
 	return yaml.Marshal(doc)
 }
 
@@ -350,6 +364,7 @@ func joinLAN(doc map[string]any, name string, l *LANLease) {
 	if len(nets) == 0 {
 		nets["default"] = nil
 	}
+	privateGateway(nets)
 	nets[lanNet] = map[string]any{"ipv4_address": l.IP, "mac_address": l.MAC}
 	svc["networks"] = nets
 	top, _ := doc["networks"].(map[string]any)
@@ -360,11 +375,43 @@ func joinLAN(doc map[string]any, name string, l *LANLease) {
 	doc["networks"] = top
 }
 
-func (p *composePlan) restartPolicy(in buildInput) string {
-	if in.UsesNAS {
-		return "no" // ZeroOS starts it once the NAS is there, and restarts it if it stops
+// restartPolicy of a store app: Docker starts it again by itself, as Runtipi
+// does. ZeroOS doesn't watch apps; at start-up the NAS is connected before Docker starts.
+func (p *composePlan) restartPolicy(in buildInput) string { return "unless-stopped" }
+
+// applyPorts leaves ports another app has off the mini PC and adds playit's, in a store app's file.
+func applyPorts(doc map[string]any, in buildInput) {
+	services, _ := doc["services"].(map[string]any)
+	for name, s := range services {
+		svc, _ := s.(map[string]any)
+		if svc == nil {
+			continue
+		}
+		var ports []any
+		switch v := svc["ports"].(type) {
+		case []any:
+			ports = v
+		case []string:
+			for _, x := range v {
+				ports = append(ports, x)
+			}
+		}
+		var kept []any
+		for _, pv := range ports {
+			if host, _, proto, ok := hostPortOf(pv); ok && host > 0 && in.Off[portKey(name, host, proto)] {
+				continue
+			}
+			kept = append(kept, pv)
+		}
+		for _, e := range in.Extra[name] {
+			kept = append(kept, e)
+		}
+		if len(kept) > 0 {
+			svc["ports"] = kept
+		} else {
+			delete(svc, "ports")
+		}
 	}
-	return "unless-stopped"
 }
 
 func (p *composePlan) buildFromJSON(in buildInput) map[string]any {
@@ -512,9 +559,6 @@ func (p *composePlan) buildFromYAML(in buildInput) map[string]any {
 	b, _ := yaml.Marshal(p.yamlDoc)
 	var doc map[string]any
 	_ = yaml.Unmarshal(b, &doc)
-	if in.Custom != nil {
-		return p.buildCustom(in, doc)
-	}
 	delete(doc, "networks")
 	delete(doc, "version")
 	delete(doc, "x-runtipi")
@@ -562,21 +606,33 @@ func (p *composePlan) buildFromYAML(in buildInput) map[string]any {
 	return doc
 }
 
-// buildCustom adapts an app of your own. It runs as written, except:
-// the page's port goes on the port ZeroOS picked, named volumes and relative
-// folders live in the app's folder, picked folders replace the ones written,
-// and ZeroOS adds its label and decides when the app restarts.
-func (p *composePlan) buildCustom(in buildInput, doc map[string]any) map[string]any {
-	delete(doc, "version")
-	services, _ := doc["services"].(map[string]any)
-	page := in.Custom.Page
-	for name, s := range services {
-		svc, ok := s.(map[string]any)
-		if !ok {
-			continue
-		}
-		delete(svc, "build")
-		svc["restart"] = p.restartPolicy(in)
+// customOverride is what ZeroOS adds to an app of your own (and a CasaOS
+// store app). The compose file itself runs exactly as written, from its own
+// folder, the way "docker compose up -d" runs it. Next to it ZeroOS keeps a
+// second, small file with only these additions:
+//   - its label on every part, so ZeroOS knows the containers are the app's
+//   - the app's own address on the home network, for the part with the page
+//   - the folders picked in the folder picker, in place of the ones written
+//   - a port another app already has on this mini PC is left off the mini PC
+//     (the app still has it on its own address), and playit's private ports
+//   - the app's address in the settings you chose to tell it
+//   - named volumes keep their files in the app's folder, so backups and
+//     updates with undo include them
+func (p *composePlan) customOverride(in buildInput) map[string]any {
+	services, _ := p.yamlDoc["services"].(map[string]any)
+	out := map[string]any{}
+	names := make([]string, 0, len(services))
+	for n := range services {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	lanSvc := ""
+	if in.LAN != nil {
+		lanSvc = p.lanService(in)
+	}
+	for _, name := range names {
+		svc, _ := services[name].(map[string]any)
+		o := map[string]any{"labels": map[string]any{"zeroos.app": in.AppID}}
 		// A store app written for several kinds of computer names devices this one may lack.
 		if devs, ok := svc["devices"].([]any); ok && in.Custom.Casa {
 			var kept []any
@@ -588,74 +644,150 @@ func (p *composePlan) buildCustom(in buildInput, doc map[string]any) map[string]
 				}
 				kept = append(kept, d)
 			}
-			if len(kept) == 0 {
-				delete(svc, "devices")
-			} else {
-				svc["devices"] = kept
+			if len(kept) != len(devs) {
+				o["devices"] = overrideSeq(kept)
 			}
 		}
-		// labels: keep the file's own, add ours
-		switch l := svc["labels"].(type) {
-		case map[string]any:
-			l["zeroos.app"] = in.AppID
-		case []any:
-			svc["labels"] = append(l, "zeroos.app="+in.AppID)
-		default:
-			svc["labels"] = map[string]any{"zeroos.app": in.AppID}
-		}
-		if ports, ok := svc["ports"].([]any); ok && page.Kind == "port" && page.Service == name && in.Port > 0 {
-			moved := false
+		if ports, ok := svc["ports"].([]any); ok || len(in.Extra[name]) > 0 {
+			dropped := false
 			var kept []any
 			for _, pv := range ports {
-				_, target, proto, ok := portSpec(pv)
-				if ok && !moved && target == page.Port && proto == "tcp" {
-					kept = append(kept, fmt.Sprintf("%d:%d", in.Port, target))
-					moved = true
+				if host, _, proto, ok := hostPortOf(pv); ok && host > 0 && in.Off[portKey(name, host, proto)] {
+					dropped = true
 					continue
 				}
 				kept = append(kept, pv)
 			}
-			svc["ports"] = kept
+			extra := []any{}
+			for _, e := range in.Extra[name] {
+				extra = append(extra, e)
+			}
+			if dropped {
+				o["ports"] = overrideSeq(append(kept, extra...))
+			} else if len(extra) > 0 {
+				o["ports"] = extra // added to the ones written
+			}
 		}
 		if vols, ok := svc["volumes"].([]any); ok {
-			for i, v := range vols {
+			var moved []any
+			for _, v := range vols {
 				switch x := v.(type) {
 				case string:
 					parts := strings.SplitN(x, ":", 2)
-					if len(parts) == 2 {
-						vols[i] = in.customPath(parts[0]) + ":" + parts[1]
+					if real, ok := in.Folders[parts[0]]; ok && len(parts) == 2 {
+						moved = append(moved, real+":"+parts[1])
 					}
 				case map[string]any:
 					if src, _ := x["source"].(string); src != "" {
-						if t, _ := x["type"].(string); t == "bind" || strings.ContainsAny(src, "/.~") {
-							x["source"] = in.customPath(src)
+						if real, ok := in.Folders[src]; ok {
+							c := map[string]any{}
+							for k, v := range x {
+								c[k] = v
+							}
+							c["source"] = real
+							moved = append(moved, c)
 						}
 					}
 				}
 			}
+			if len(moved) > 0 {
+				o["volumes"] = moved // compose puts these in place of the ones for the same place inside
+			}
 		}
+		if env := in.Tell[name]; len(env) > 0 {
+			e := map[string]any{}
+			for k, v := range env {
+				e[k] = v
+			}
+			o["environment"] = e
+		}
+		if name == lanSvc {
+			nets := map[string]any{}
+			switch v := svc["networks"].(type) {
+			case []any:
+				for _, n := range v {
+					nets[fmt.Sprint(n)] = nil
+				}
+			case map[string]any:
+				for k := range v {
+					nets[k] = nil // their settings come from the file itself
+				}
+			}
+			if len(nets) == 0 {
+				nets["default"] = nil
+			}
+			privateGateway(nets)
+			nets[lanNet] = map[string]any{"ipv4_address": in.LAN.IP, "mac_address": in.LAN.MAC}
+			o["networks"] = nets
+		}
+		out[name] = o
 	}
-	// named volumes keep working as volumes, but their files live in the app's folder
-	if vols, ok := doc["volumes"].(map[string]any); ok {
-		for _, name := range p.namedVolumes() {
+	doc := map[string]any{"services": out}
+	if lanSvc != "" {
+		doc["networks"] = map[string]any{lanNet: map[string]any{"external": true, "name": lanNet}}
+	}
+	if names := p.namedVolumes(); len(names) > 0 {
+		vols := map[string]any{}
+		for _, name := range names {
 			vols[name] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": in.volumeDir(name)}}
 		}
+		doc["volumes"] = vols
 	}
 	return doc
 }
 
-// customPath maps a folder written in a compose file to a real place: a picked
-// folder, the app's own folder for relative paths, or itself (named volumes
-// and paths of the computer itself).
-func (in buildInput) customPath(src string) string {
-	if real, ok := in.Folders[src]; ok {
-		return real
+// privateGateway makes one of the part's own networks the one Docker publishes
+// its ports through. Docker publishes ports on the network it takes as the
+// way out, and left to itself it may take the home network, where nothing is
+// published: the ports written in the file would then not be on the mini PC.
+func privateGateway(nets map[string]any) {
+	names := make([]string, 0, len(nets))
+	for k := range nets {
+		if k != lanNet {
+			names = append(names, k)
+		}
 	}
-	switch {
-	case strings.HasPrefix(src, "./"), src == ".":
-		return filepath.Join(in.DataDir, "files", strings.TrimPrefix(src, "."))
-	case strings.HasPrefix(src, "../"):
-		return filepath.Join(in.DataDir, "files", strings.ReplaceAll(src, "../", ""))
+	sort.Strings(names)
+	if len(names) == 0 {
+		return
 	}
-	return src
+	n, _ := nets[names[0]].(map[string]any)
+	if n == nil {
+		n = map[string]any{}
+	}
+	if _, set := n["gw_priority"]; !set {
+		n["gw_priority"] = 1
+	}
+	nets[names[0]] = n
+}
+
+// overrideSeq is a list that replaces the one in the compose file, instead of being added to it.
+func overrideSeq(items []any) *yaml.Node {
+	if len(items) == 0 {
+		return &yaml.Node{Kind: yaml.SequenceNode, Tag: "!reset", Style: yaml.FlowStyle} // none at all
+	}
+	n := &yaml.Node{}
+	_ = n.Encode(items)
+	n.Tag = "!override"
+	return n
+}
+
+// hostPortOf reads which port of this mini PC a "ports" entry takes (0: Docker picks one).
+func hostPortOf(v any) (host, target int, proto string, ok bool) {
+	pub, target, proto, ok := portSpec(v)
+	if !ok {
+		return 0, 0, proto, false
+	}
+	if pub != "" {
+		h, err := strconv.Atoi(pub)
+		if err != nil {
+			return 0, target, proto, false // a range: left as written
+		}
+		host = h
+	}
+	return host, target, proto, true
+}
+
+func portKey(service string, host int, proto string) string {
+	return fmt.Sprintf("%s/%d/%s", service, host, proto)
 }

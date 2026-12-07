@@ -1,0 +1,19 @@
+services:
+  gmadmin:
+    image: ghcr.io/mightyx3n/gmadmin:latest
+    build: .
+    container_name: gmadmin
+    restart: unless-stopped
+    ports:
+      - "40120:40120/tcp"   # gmAdmin web panel
+      - "27015:27015/udp"   # Garry's Mod
+      - "27015:27015/tcp"
+    volumes:
+      - ./data:/data        # gmAdmin settings, admins, database, logs
+      - ./server:/server    # game server files (several GB)
+    environment:
+      - TZ=Europe/Copenhagen
+      - PUID=1000           # user/group gmAdmin runs as, the volumes are given to them on start
+      - PGID=1000
+    # Gives the game server time to save and quit when the container stops
+    stop_grace_period: 30s

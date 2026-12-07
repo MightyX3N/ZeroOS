@@ -92,7 +92,7 @@ func TestConvertCasa(t *testing.T) {
 			t.Errorf("compose still has %q", not)
 		}
 	}
-	// built like an app of your own: page on ZeroOS's port, missing devices dropped
+	// run like an app of your own, as written: only the picked folder and missing devices change
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), yml, 0o644); err != nil {
 		t.Fatal(err)
@@ -106,9 +106,14 @@ func TestConvertCasa(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := string(out)
-	for _, want := range []string{"20001:8096", "/mnt/nas/films", "/data/files/config", "/data/files/pg", "published: \"1901\""} {
+	for _, want := range []string{"source: /mnt/nas/films", "target: /media", "devices: !reset", "zeroos.app: films"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("built file lacks %q:\n%s", want, b)
+		}
+	}
+	for _, not := range []string{"8096", "1901", "./config", "./pg"} {
+		if strings.Contains(b, not) {
+			t.Errorf("ZeroOS changes %q, which stays as written:\n%s", not, b)
 		}
 	}
 	if strings.Contains(b, "does-not-exist") {

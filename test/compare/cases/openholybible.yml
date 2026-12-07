@@ -1,0 +1,34 @@
+# OpenHolyBible with a local AI (Ollama) and AI voice (Kokoro).
+# Start:  docker compose up -d   then open http://your-server:8080
+# The ollama service downloads a small AI model (qwen2.5:3b, about 2 GB) the first time it starts.
+# A bigger model gives better answers if your server has the memory, e.g.:
+#   docker compose exec ollama ollama pull qwen2.5:7b    (then pick it in Admin › AI)
+# Leave out ollama or kokoro if you don't want them.
+services:
+  openholybible:
+    image: ghcr.io/mightyx3n/openholybible:latest
+    container_name: openholybible
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      # set to "true" when the app is served over https (e.g. behind a reverse proxy)
+      COOKIE_SECURE: "false"
+    depends_on:
+      - ollama
+      - kokoro
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: openholybible-ollama
+    restart: unless-stopped
+    volumes:
+      - ./ollama:/root/.ollama
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 5; ollama pull qwen2.5:3b; wait"]
+
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    container_name: openholybible-kokoro
+    restart: unless-stopped

@@ -755,7 +755,7 @@ func (m *Manager) InstallBackup(appID, file string, userID int64) (*Job, error) 
 			return
 		}
 		job.step("Downloading")
-		if err := m.compose(id, job, "pull", "--ignore-buildable"); err != nil {
+		if err := m.compose(id, job, "pull", "--ignore-pull-failures"); err != nil {
 			if err2 := m.compose(id, job, "pull"); err2 != nil && !m.imagesPresent(id) {
 				fail("Couldn't download the app. Check that this computer is online.", nil)
 				return

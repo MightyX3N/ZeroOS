@@ -152,7 +152,9 @@ const STATE_TEXT = { running: 'Running', starting: 'Starting up…', stopped: 'S
 const stateDot = (s) => `<span class="dot ${s === 'waiting' || ['installing', 'updating', 'backup', 'starting', 'removing'].includes(s) ? 'warn' : s === 'crashed' || s === 'failed' ? 'bad' : s === 'stopped' ? 'off' : ''}"></span>`;
 function appStatus(a) {
   const bits = [STATE_TEXT[a.state] || a.state];
-  if (a.state === 'running' && a.shared) bits.push('shared online');
+  if (a.state === 'running' && a.net === 'playit') bits.push('online with playit');
+  else if (a.state === 'running' && a.net === 'forward') bits.push('online by port forwarding');
+  else if (a.state === 'running' && a.shared) bits.push('shared online');
   if (a.update) bits.push('update ready');
   return bits.join(' · ');
 }
@@ -188,7 +190,7 @@ async function homeDraw(w) {
     const state = p.linked ? `<p class="muted"><span class="dot ${p.agentRunning ? '' : 'warn'}" style="margin-right:.45em;vertical-align:.1em"></span>${p.agentRunning ? 'Connected to playit' : 'playit agent isn\'t running'}${p.premium ? ' · Premium' : ''}${sh.remote && sh.remote.on ? ' · ZeroOS itself is reachable' : ''}</p>` : '';
     const row = (t) => { const addr = t.secure || t.address; return `<div class="lrow" style="padding:.7em .9em;gap:.7em">${t.kind === 'app' ? icon(t.storeId, t.name, '2.1em') : '<span class="ic" style="--c:#ECEDEA;--s:2.1em" title="A shared port"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#3A414C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg></span>'}<div class="lbl" style="min-width:8em"><p style="font-size:.95em">${esc(t.name)}</p><p style="font-size:.85em;overflow-wrap:anywhere">${addr ? esc(addr) : 'Getting its address…'}${t.kind === 'port' ? ' · port ' + t.localPort : ''}</p></div>${addr ? `<button class="btn sm" data-copy="${esc(addr)}">Copy</button>` : ''}</div>`; };
     shareHTML = !p.linked ? `<p class="muted">Nothing is reachable from outside your home yet. Link a free playit.gg account to share apps and game servers, with no router setup.</p>${can('playit.account') ? '<div><a class="btn" href="#/sharing">Link playit</a></div>' : ''}`
-      : state + (list.length ? mini(list.slice(0, 5).map(row).join('')) + more(list.length - 5, '#/sharing', 'on Sharing online') : '<p class="muted">Nothing is shared yet. Turn on Share online on an app\'s page.</p>');
+      : state + (list.length ? mini(list.slice(0, 5).map(row).join('')) + more(list.length - 5, '#/sharing', 'on Sharing online') : '<p class="muted">Nothing is shared yet. Choose playit on an app\'s Network tab.</p>');
   }
   // Backups: where, when, and how each app stands
   let backHTML = '';
@@ -255,9 +257,10 @@ async function appsDraw(w) {
     `${can('apps.custom') ? '<button class="btn" data-own>Add your own (compose file)</button>' : ''}${can('apps.install') ? '<a class="btn pri" href="#/store">Get more</a>' : ''}`) + `
     <section class="group" aria-label="Installed apps">
       <div class="gh"><div class="chips" role="group" aria-label="Show">${filters.map((f) => `<button class="chip ${f === pick ? 'on' : ''}" data-f="${f[0]}" aria-pressed="${f === pick}">${f[1]}</button>`).join('')}</div></div>
-      ${list.map((a) => `<div class="lrow" data-row="${esc(a.id)}">${icon(a.storeId, a.name)}<div class="lbl"><a href="#/apps/${encodeURIComponent(a.id)}" style="color:inherit;text-decoration:none;font-weight:600;font-size:1.02em">${esc(a.name)}</a><p class="sub" style="display:flex;align-items:center;gap:.45em">${stateDot(a.state)}${esc(appStatus(a))}${a.problem && BAD.includes(a.state) ? ' · ' + esc(a.problem) : ''}</p></div><span class="muted" style="min-width:10em" data-use="${esc(a.id)}"></span>${action(a)}</div>`).join('') || `<div class="lrow"><p class="muted">${S.apps.length ? 'No apps here.' : 'Nothing installed yet.'}</p></div>`}
+      ${list.map((a) => `<div class="lrow" data-row="${esc(a.id)}">${icon(a.storeId, a.name)}<div class="lbl"><a href="#/apps/${encodeURIComponent(a.id)}" style="color:inherit;text-decoration:none;font-weight:600;font-size:1.02em">${esc(a.name)}</a><p class="sub" style="display:flex;align-items:center;gap:.45em;flex-wrap:wrap">${stateDot(a.state)}${esc(appStatus(a))}${a.problem && BAD.includes(a.state) ? ' · ' + esc(a.problem) : ''}${a.address ? ` · <button class="link" data-copy="${esc(a.address)}" title="Copy">${esc(a.address)}</button>` : ''}</p></div><span class="muted" style="min-width:10em" data-use="${esc(a.id)}"></span>${action(a)}</div>`).join('') || `<div class="lrow"><p class="muted">${S.apps.length ? 'No apps here.' : 'Nothing installed yet.'}</p></div>`}
     </section>`;
   $$('[data-f]', w.body).forEach((b) => b.onclick = () => { w.filter = b.dataset.f; appsDraw(w); });
+  $$('[data-copy]', w.body).forEach((b) => b.onclick = () => copyText(b.dataset.copy));
   $$('[data-open]', w.body).forEach((b) => b.onclick = () => openApp(b.dataset.open));
   $$('[data-upd]', w.body).forEach((b) => b.onclick = () => updateApp(b.dataset.upd));
   $$('[data-row]', w.body).forEach((r) => r.addEventListener('contextmenu', (e) => { e.preventDefault(); appMenu(r.dataset.row, e.clientX, e.clientY); }));
@@ -323,11 +326,51 @@ async function storeApp(w, id, seq) {
     ${a.catalog === 'casaos' ? '<p class="muted">From the CasaOS app store, adapted by ZeroOS so it installs the same way as the rest.</p>' : ''}
     ${a.website ? `<p class="muted">Website: <a href="${esc(a.website)}" target="_blank" rel="noopener noreferrer">${esc(a.website)}</a></p>` : ''}</section>`;
   const ob = $('[data-open]', w.body); if (ob) ob.onclick = () => openApp(inst.id);
-  const gb = $('[data-get]', w.body); if (gb) gb.onclick = () => installWizard(a, r.gpuAvailable && a.catalog !== 'casaos');
+  const gb = $('[data-get]', w.body); if (gb) gb.onclick = () => installWizard(a, r.gpuAvailable && a.catalog !== 'casaos', r);
   const upb = $('[data-upd]', w.body); if (upb) upb.onclick = () => updateApp(inst.id);
 }
+// --- how an app is reached ------------------------------------------------------------------
+// netChooser asks how people reach an app, before it is installed (or later, on its Network tab).
+// o: { name, ports, way, outside (keys, or null for the suggested ones), lan, lanWhy, playitLinked, clashes, addr, addrVars, tell, env }
+const portKey = (p) => `${p.service}/${p.container}/${p.proto}`;
+function portGroups(ports) { // a port with TCP and UDP is one line
+  const out = [];
+  for (const p of ports) { const g = out.find((x) => x.service === p.service && x.container === p.container && x.host === p.host); if (g) g.list.push(p); else out.push({ service: p.service, container: p.container, host: p.host, page: p.page, homeOnly: p.homeOnly, list: [p] }); if (p.page) out.find((x) => x.list.includes(p)).page = true; }
+  return out;
+}
+const protoText = (g) => g.list.map((p) => p.proto.toUpperCase()).join(' and ');
+function portText(g, many) { return `Port ${g.container} ${protoText(g)}${g.page ? ' · its page' : ''}${many ? ` · ${esc(g.service)}` : ''}`; }
+function netChooser(o) {
+  const groups = portGroups(o.ports || []), many = new Set((o.ports || []).map((p) => p.service)).size > 1;
+  const chosen = (g) => o.outside ? g.list.some((p) => o.outside.includes(portKey(p))) : !g.homeOnly;
+  const way = o.way || 'home';
+  const opt = (v, title, text, off) => `<label class="opt" style="align-items:flex-start${off ? ';opacity:.6' : ''}"><input type="radio" name="netway" value="${v}" ${way === v ? 'checked' : ''} ${off ? 'disabled' : ''} style="margin-top:.2em"><span class="grow"><strong>${title}</strong><br><span class="muted">${text}</span></span></label>`;
+  const clash = (o.clashes || []).map((c) => o.lan ? `<div class="note info">Port ${c.port} ${c.proto.toUpperCase()} is already used by ${esc(c.by)} on this mini PC. ${esc(o.name)} still has it on its own address at home; it just isn't on the mini PC's address too.</div>`
+    : `<div class="note bad">Port ${c.port} ${c.proto.toUpperCase()} is already used by ${esc(c.by)} on this mini PC, so ${esc(o.name)} can't have it. ${o.lanWhy ? esc(o.lanWhy) : ''} Stop that app first, or change the port in the compose file.</div>`).join('');
+  const html = `<div class="col" style="gap:.6em" data-net>
+    <strong>How do people reach ${esc(o.name)}?</strong>
+    ${opt('home', 'Only at home', o.lan ? `It gets its own address on your home network, like a TV or phone. Nothing outside your home reaches it.` : `Devices at home reach it on this mini PC's address. ${o.lanWhy ? esc(o.lanWhy) : ''}`)}
+    ${opt('playit', 'From anywhere, with playit', o.playitLinked ? 'playit.gg makes a way in, with no router setup. ZeroOS makes the tunnels before it starts and tells it its address.' : 'Link a playit account under Sharing online first.', !o.playitLinked && way !== 'playit')}
+    ${opt('forward', 'From anywhere, with port forwarding', 'Your router sends the ports to it. ZeroOS asks the router, and if the router doesn\'t allow that, shows you what to set up in it. It is then open to the whole internet, so use strong passwords.')}
+    ${groups.length ? `<div class="box" data-outside><strong>Ports reached from outside</strong>${groups.map((g, i) => `<label class="check"><input type="checkbox" data-og="${i}" ${chosen(g) ? 'checked' : ''}>${portText(g, many)}${g.homeOnly ? ' <span class="muted">(for finding it at home)</span>' : ''}</label>`).join('')}</div>` : ''}
+    ${(o.addr || []).length || (o.addrVars || []).length ? `<div class="box"><strong>Tell ${esc(o.name)} its address</strong><span class="muted">These settings look like where ${esc(o.name)} itself is reached. Ticked ones are given its address when it starts.</span>
+      ${(o.addr || []).map((x) => `<label class="check"><input type="checkbox" data-tell="${esc(x.service + '/' + x.key)}" ${!o.tell || o.tell.includes(x.service + '/' + x.key) ? 'checked' : ''}><span><code>${esc(x.key)}</code> <span class="muted">(now ${esc(x.value)})</span></span></label>`).join('')}
+      ${(o.addrVars || []).map((v) => `<label class="check"><input type="checkbox" data-tellvar="${esc(v)}" ${!o.env || !o.env[v] || o.env[v] === '{{zeroos.address}}' ? 'checked' : ''}><span><code>${esc(v)}</code></span></label>`).join('')}</div>` : ''}
+    ${clash}
+  </div>`;
+  const wire = (root) => { const box = $('[data-net]', root); const show = () => { const v = $('input[name=netway]:checked', box)?.value || 'home'; const out = $('[data-outside]', box); if (out) out.classList.toggle('hide', v === 'home'); };
+    $$('input[name=netway]', box).forEach((r) => r.onchange = show); show();
+    $$('[data-tellvar]', box).forEach((c) => { const f = $(`[data-var="${CSS.escape(c.dataset.tellvar)}"]`, root); const sync = () => { if (f) { f.closest('label').classList.toggle('hide', c.checked); f.required = !c.checked; } }; c.addEventListener('change', sync); sync(); }); };
+  const read = (root) => { const box = $('[data-net]', root); const net = $('input[name=netway]:checked', box)?.value || 'home';
+    const outside = []; $$('[data-og]', box).forEach((c) => { if (c.checked) groups[+c.dataset.og].list.forEach((p) => outside.push(portKey(p))); });
+    const tell = $$('[data-tell]', box).filter((c) => c.checked).map((c) => c.dataset.tell);
+    const vars = {}; $$('[data-tellvar]', box).forEach((c) => { if (c.checked) vars[c.dataset.tellvar] = '{{zeroos.address}}'; });
+    return { net, outside, tell, vars }; };
+  return { html, wire, read };
+}
+
 // The install wizard asks only what has no good default.
-function installWizard(a, gpuAvailable) {
+function installWizard(a, gpuAvailable, r) {
   const fields = a.form.filter((f) => f.type !== 'random');
   const folders = {};
   const fieldHTML = (f) => {
@@ -337,21 +380,25 @@ function installWizard(a, gpuAvailable) {
     const type = f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : f.type === 'email' ? 'email' : 'text';
     return `<label class="f" for="${id}">${esc(f.label)}${f.required ? '' : ' (optional)'}<input id="${id}" type="${type}" data-env="${esc(f.env_variable)}" value="${esc(def)}" placeholder="${esc(f.placeholder || '')}" ${f.required ? 'required' : ''} autocomplete="off">${f.hint ? `<span class="muted" style="font-weight:400">${esc(f.hint)}</span>` : ''}</label>`;
   };
-  const d = dialog(`<div class="row" style="flex-wrap:nowrap">${icon(a.id, a.name, '3.2em')}<div class="col" style="gap:.2em"><h2>Get ${esc(a.name)}</h2><span class="muted">${a.folders.length + fields.length ? 'A few quick questions, then it installs.' : 'Nothing to set up. It just installs.'}</span></div></div>
+  const nc = netChooser({ name: a.name, ports: (r && r.ports) || [], lan: r && r.lan, lanWhy: r && r.lanWhy, playitLinked: r && r.playitLinked });
+  const d = dialog(`<div class="row" style="flex-wrap:nowrap">${icon(a.id, a.name, '3.2em')}<div class="col" style="gap:.2em"><h2>Get ${esc(a.name)}</h2><span class="muted">A few quick questions, then it installs.</span></div></div>
     <form class="col">
       ${a.folders.map((n, i) => `<div class="box"><strong>${esc(n.label)}</strong><span class="muted">${esc(n.hint)}</span><div class="row"><code class="addr grow" data-fl="${i}">On this mini PC</code><button type="button" class="btn sm" data-pick="${i}">Choose folder</button></div></div>`).join('')}
       ${fields.map(fieldHTML).join('')}
       ${gpuAvailable ? `<label class="check"><input type="checkbox" data-gpu>Let it use this mini PC's graphics chip (faster video)</label>` : ''}
-      <p class="muted">Its own data goes on this mini PC's SSD. You get an Open button; no ports to think about.</p>
+      ${nc.html}
+      <p class="muted">Its own data goes on this mini PC's SSD.</p>
       <div class="note bad hide" role="alert"></div>
       <div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="submit">Install</button></div>
     </form>`, { wide: true });
+  nc.wire(d.el);
   $$('[data-pick]', d.el).forEach((b) => b.onclick = async () => { const n = a.folders[+b.dataset.pick]; const p = await pickFolder(n.label, n.hint); if (p) { folders[n.key] = { root: p.root, path: p.path }; $(`[data-fl="${b.dataset.pick}"]`, d.el).textContent = p.label; } });
   $('form', d.el).onsubmit = async (e) => {
-    e.preventDefault(); const note = $('.note', d.el); note.classList.add('hide');
+    e.preventDefault(); const note = $('.note.bad[role=alert]', d.el); note.classList.add('hide');
     const env = {}; $$('[data-env]', d.el).forEach((i) => env[i.dataset.env] = i.type === 'checkbox' ? String(i.checked) : i.value);
+    const n = nc.read(d.el);
     await busy($('button[type=submit]', d.el), async () => {
-      try { const r = await POST('/api/apps', { storeId: a.id, env, folders, gpu: !!$('[data-gpu]', d.el)?.checked }); d.close(); refresh(); installProgress(a, r.job, r.appId); }
+      try { const r = await POST('/api/apps', { storeId: a.id, env, folders, gpu: !!$('[data-gpu]', d.el)?.checked, net: n.net, outside: n.outside }); d.close(); refresh(); installProgress(a, r.job, r.appId); }
       catch (err) { note.textContent = err.message; note.classList.remove('hide'); }
     });
   };
@@ -381,12 +428,13 @@ function installProgress(a, jobId, appId) {
 // --- your own app, from a compose file ---------------------------------------------------
 // customWizard(): add one. customWizard(id, src): change the one that is installed (src from /api/apps/id/compose).
 function customWizard(id, src) {
-  const edit = !!id, st = { name: src ? src.name : '', compose: src ? src.compose : '', page: src ? src.page : null, folders: {}, env: src ? { ...(src.env || {}) } : {}, check: null };
+  const edit = !!id, st = { name: src ? src.name : '', compose: src ? src.compose : '', page: src ? src.page : null, folders: {}, env: src ? { ...(src.env || {}) } : {}, files: src ? { ...(src.files || {}) } : {}, check: null, ctx: null,
+    net: src ? src.net : 'home', outside: src ? src.outside : null, tell: src ? src.tell : null };
   const d = dialog('<div data-step class="col"></div>', { wide: true });
   const box = $('[data-step]', d.el);
   const step1 = () => {
     box.innerHTML = `<h2>${edit ? 'Change ' + esc(st.name) : 'Add your own app'}</h2>
-      <p class="muted">${edit ? 'Change the compose file below. ZeroOS keeps a copy of the app first, so the change can be undone.' : 'Paste a docker-compose.yml. It becomes an app like the ones from the Store: an icon, Open, Share online, updates with undo.'}</p>
+      <p class="muted">${edit ? 'Change the compose file below. ZeroOS keeps a copy of the app first, so the change can be undone.' : 'Paste a docker-compose.yml. It runs exactly as written, the way docker compose up -d runs it, and you get an app like the ones from the Store: an icon, Open, its address, updates with undo.'}</p>
       <form class="col"><label class="f">Name<input type="text" name="n" maxlength="40" required value="${esc(st.name)}" placeholder="For example My website"></label>
       <label class="f">Compose file<textarea name="c" required spellcheck="false" style="min-height:16em;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em;white-space:pre;overflow:auto" placeholder="services:&#10;  web:&#10;    image: nginx&#10;    ports:&#10;      - &quot;8080:80&quot;">${esc(st.compose)}</textarea></label>
       <div class="note bad hide" role="alert"></div>
@@ -394,37 +442,47 @@ function customWizard(id, src) {
     $('[data-close]', box).onclick = d.close;
     $('form', box).onsubmit = (e) => { e.preventDefault(); const f = e.target, note = $('.note', box); note.classList.add('hide');
       busy($('button.pri', box), async () => { st.name = f.n.value.trim(); st.compose = f.c.value;
-        try { st.check = await POST('/api/custom/check', { compose: st.compose }); step2(); } catch (err) { note.textContent = err.message; note.classList.remove('hide'); } }); };
+        try { st.ctx = await POST('/api/custom/check' + (edit ? '?app=' + encodeURIComponent(id) : ''), { compose: st.compose }); st.check = st.ctx.check; step2(); } catch (err) { note.textContent = err.message; note.classList.remove('hide'); } }); };
   };
   const step2 = () => {
     const c = st.check, web = c.ports.filter((p) => p.proto === 'tcp');
     const key = (p) => p.service + ':' + p.container;
     let sel = st.page && st.page.kind === 'port' && web.some((p) => key(p) === st.page.service + ':' + st.page.port) ? st.page.service + ':' + st.page.port : st.page && st.page.kind !== 'port' ? st.page.kind : web.length ? key(web[0]) : c.hostNet ? 'fixed' : 'none';
+    const ports = c.ports.map((p) => ({ service: p.service, container: p.container, host: +p.published || 0, proto: p.proto, page: false }));
+    const nc = netChooser({ name: st.name, ports, way: st.net, outside: st.outside, lan: st.ctx.lan, lanWhy: st.ctx.lanWhy, playitLinked: st.ctx.playitLinked, clashes: c.clashes, addr: c.addr, addrVars: c.addrVars, tell: st.tell, env: st.env });
+    const blocked = !st.ctx.lan && c.clashes.length > 0;
     box.innerHTML = `<h2>${esc(st.name)}</h2>
       <form class="col">
       <div class="box"><strong>It runs</strong>${c.services.map((x) => `<span>${esc(x)}</span>`).join('')}</div>
       ${c.warnings.length ? `<div class="note warn"><strong>Only add this if you trust where it came from.</strong>${c.warnings.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
-      <label class="f">Where is the app's page?<select name="page">${web.map((p) => `<option value="${esc(key(p))}" ${sel === key(p) ? 'selected' : ''}>Port ${p.container} of ${esc(p.service)}${p.published ? ` (written as ${esc(p.published)})` : ''}</option>`).join('')}
+      <label class="f">Where is the app's page?<select name="page">${web.map((p) => `<option value="${esc(key(p))}" ${sel === key(p) ? 'selected' : ''}>Port ${p.container} of ${esc(p.service)}${p.published ? ` (on the mini PC as ${esc(p.published)})` : ''}</option>`).join('')}
         <option value="fixed" ${sel === 'fixed' ? 'selected' : ''}>On another port, which I type</option><option value="none" ${sel === 'none' ? 'selected' : ''}>It has no page</option></select>
         <span class="muted" style="font-weight:400" data-pagehint></span></label>
       <label class="f hide" data-fixed>Port of the app's page<input type="number" name="fixed" min="1" max="65535" inputmode="numeric" value="${st.page && st.page.kind === 'fixed' ? st.page.port : ''}"></label>
-      ${c.folders.map((f, i) => `<div class="box"><strong>Folder the app sees as ${esc(f.container)}</strong><span class="muted">The file says ${esc(f.key)}. Choose where it really is, for example on your NAS.</span><div class="row"><code class="addr grow" data-fl="${i}">${edit && src.folders && src.folders[f.key] ? 'As it is now' : 'On this mini PC'}</code><button type="button" class="btn sm" data-pick="${i}">Choose folder</button></div></div>`).join('')}
-      ${c.vars.map((v) => `<label class="f">${esc(v)}<input type="${/PASS|SECRET|TOKEN|KEY/i.test(v) ? 'password' : 'text'}" data-var="${esc(v)}" value="${esc(st.env[v] || '')}" required autocomplete="off"><span class="muted" style="font-weight:400">The compose file expects a value for this.</span></label>`).join('')}
-      <p class="muted">Named volumes and relative folders go in the app's own folder on this mini PC's SSD. Everything else runs as written.</p>
+      ${c.folders.map((f, i) => { const cur = st.folders[f.key] || (edit && src.folders && src.folders[f.key]); return `<div class="box"><strong>Folder the app sees as ${esc(f.container)}</strong><span class="muted">The file says ${esc(f.key)}. It stays there, or choose another folder, for example on your NAS.</span><div class="row"><code class="addr grow" data-fl="${i}">${cur && cur.root ? 'Chosen: ' + esc(cur.label || cur.path || 'a folder of yours') : 'As written: ' + esc(f.key)}</code><button type="button" class="btn sm" data-pick="${i}">Choose folder</button>${cur && cur.root ? `<button type="button" class="btn sm" data-asw="${i}">As written</button>` : ''}</div></div>`; }).join('')}
+      ${c.files.map((f) => `<label class="f">What goes in ${esc(f)}<textarea data-file="${esc(f)}" spellcheck="false" style="min-height:6em;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em" placeholder="NAME=value">${esc(st.files[f] || '')}</textarea><span class="muted" style="font-weight:400">The compose file reads settings from this file. Paste its lines here; it can stay empty.</span></label>`).join('')}
+      ${c.vars.map((v) => `<label class="f">${esc(v)}<input type="${/PASS|SECRET|TOKEN|KEY/i.test(v) ? 'password' : 'text'}" data-var="${esc(v)}" value="${esc(st.env[v] && st.env[v] !== '{{zeroos.address}}' ? st.env[v] : '')}" required autocomplete="off"><span class="muted" style="font-weight:400">The compose file expects a value for this.</span></label>`).join('')}
+      ${nc.html}
+      <p class="muted">Everything runs as written: the same ports, folders and settings as with docker compose up -d. Folders written as ./something are in the app's own folder on this mini PC's SSD.</p>
       <div class="note bad hide" role="alert"></div>
-      <div class="foot"><button class="btn" type="button" data-back>Back</button><button class="btn pri" data-go>${edit ? 'Save changes' : 'Install'}</button></div></form>`;
+      <div class="foot"><button class="btn" type="button" data-back>Back</button><button class="btn pri" data-go ${blocked ? 'disabled' : ''}>${edit ? 'Save changes' : 'Install'}</button></div></form>`;
+    nc.wire(box);
     const f = $('form', box), fixed = $('[data-fixed]', box), hint = $('[data-pagehint]', box);
     const showFixed = () => { const v = f.page.value; fixed.classList.toggle('hide', v !== 'fixed'); f.fixed.required = v === 'fixed';
-      hint.textContent = v === 'fixed' ? 'For apps that open their port themselves. ZeroOS leaves the ports in the file alone.' : v === 'none' ? 'It gets no Open button. It works in the background.' : 'ZeroOS puts this page on a free port, so it never clashes with another app.'; };
+      hint.textContent = v === 'fixed' ? 'For apps that open their port themselves.' : v === 'none' ? 'It gets no Open button. It works in the background.' : 'Open goes here, on the app\'s own address.'; };
     f.page.onchange = showFixed; showFixed();
     $('[data-back]', box).onclick = () => { collect(); step1(); };
-    $$('[data-pick]', box).forEach((b) => b.onclick = async () => { const n = c.folders[+b.dataset.pick]; const p = await pickFolder('Folder the app sees as ' + n.container, 'The file says ' + n.key + '.'); if (p) { st.folders[n.key] = { root: p.root, path: p.path }; $(`[data-fl="${b.dataset.pick}"]`, box).textContent = p.label; } });
+    $$('[data-pick]', box).forEach((b) => b.onclick = async () => { const n = c.folders[+b.dataset.pick]; const p = await pickFolder('Folder the app sees as ' + n.container, 'The file says ' + n.key + '.'); if (p) { collect(); st.folders[n.key] = { root: p.root, path: p.path, label: p.label }; step2(); } });
+    $$('[data-asw]', box).forEach((b) => b.onclick = () => { collect(); st.folders[c.folders[+b.dataset.asw].key] = { root: '', path: '' }; step2(); });
     const collect = () => { const v = f.page.value;
       st.page = v === 'none' ? { kind: 'none' } : v === 'fixed' ? { kind: 'fixed', port: +f.fixed.value || 0 } : { kind: 'port', service: v.slice(0, v.lastIndexOf(':')), port: +v.slice(v.lastIndexOf(':') + 1) };
-      $$('[data-var]', box).forEach((i) => st.env[i.dataset.var] = i.value); };
+      $$('[data-var]', box).forEach((i) => st.env[i.dataset.var] = i.value);
+      $$('[data-file]', box).forEach((t) => st.files[t.dataset.file] = t.value);
+      const n = nc.read(box); st.net = n.net; st.outside = n.outside; st.tell = n.tell; Object.assign(st.env, n.vars); };
     const send = (noUndo) => busy($('[data-go]', box), async () => {
-      const note = $('.note.bad', box); note.classList.add('hide'); collect();
-      const body = { name: st.name, compose: st.compose, page: st.page, folders: st.folders, env: st.env };
+      const note = $('.note.bad[role=alert]', box); note.classList.add('hide'); collect();
+      const folders = {}; for (const [k, v] of Object.entries(st.folders)) folders[k] = { root: v.root, path: v.path };
+      const body = { name: st.name, compose: st.compose, page: st.page, folders, env: st.env, files: st.files, net: st.net, outside: st.net === 'home' ? null : st.outside, tell: st.tell };
       const a = { id: 'custom', storeId: 'custom', name: st.name, noGui: st.page.kind === 'none' };
       try {
         if (!edit) { const r = await POST('/api/custom', body); d.close(); refresh(); installProgress(a, r.job, r.appId); return; }
@@ -475,6 +533,10 @@ async function undoUpdate(id, undo) {
 }
 
 // --- one app's page ----------------------------------------------------------------------------
+// homeAddr / outsideAddr: where an app is reached, for showing and copying.
+const bare = (u) => (u || '').replace(/^https?:\/\//, '');
+function homeAddr(n) { if (n.address.home) return bare(n.address.home); const p = n.ports.find((x) => x.home); return p ? p.home : ''; }
+function outsideAddr(n, d) { if (n.way === 'home') return ''; if (d && d.secure && d.secure.address) return d.secure.address; const p = n.ports.find((x) => x.page && x.outside) || n.ports.find((x) => x.outside); return p ? p.outside : ''; }
 function appPage(w, id, tab) {
   w.appId = id; w.tab = tab;
   w.go = (t) => go('#/apps/' + encodeURIComponent(id) + (t === 'overview' ? '' : '/' + t));
@@ -488,7 +550,8 @@ async function appPageDraw(w, id) {
   if (WINS.get(w.key) !== w) return;
   const a = d.app, has = (p) => d.perms.includes(p);
   setTitle(w, a.name);
-  const tabs = [['overview', 'Overview', true], ['sharing', 'Share online', has('app.share') && !a.noGui], ['lan', 'Home network', true], ['backups', 'Backups', has('app.backups')], ['folders', 'Folders', has('app.settings')], ['access', 'Who can use it', has('app.access')], ['activity', 'Activity', true], ['log', 'Log', has('app.settings')], ['compose', 'Compose file', !!d.canCompose]].filter((t) => t[2]);
+  if (w.tab === 'sharing' || w.tab === 'lan') w.tab = 'network';
+  const tabs = [['overview', 'Overview', true], ['network', 'Network', true], ['backups', 'Backups', has('app.backups')], ['folders', 'Folders', has('app.settings')], ['access', 'Who can use it', has('app.access')], ['activity', 'Activity', true], ['log', 'Log', has('app.settings')], ['compose', 'Compose file', !!d.canCompose]].filter((t) => t[2]);
   if (!tabs.some((t) => t[0] === w.tab)) w.tab = 'overview';
   const running = !['stopped', 'failed', 'installing', 'updating', 'backup'].includes(a.state), working = ['updating', 'backup'].includes(a.state);
   const bad = BAD.includes(a.state);
@@ -508,9 +571,7 @@ async function appPageDraw(w, id) {
 const APP_TABS = {
   async overview(w, pane, d, { a, has, running, working, redraw, id }) {
     let bk = null; if (has('app.backups')) bk = await GET(`/api/apps/${id}/backups`).catch(() => null);
-    const shareSub = d.secure ? esc(d.secure.address) : d.tunnel ? (d.tunnel.address ? esc(d.tunnel.address) + ' · works from anywhere' : 'Getting its address from playit…') : d.playitLinked ? 'Off: only reachable at home.' : 'Link playit under Sharing online first.';
-    const lan = d.lan;
-    const lanSub = !lan.can ? `${esc(a.name)} doesn't need its own address.` : !lan.system ? 'Apps on the home network is switched off for the whole server, under System.' : !lan.on ? 'Off: devices at home reach it through this mini PC.' : lan.ip ? `Own address ${esc(lan.ip)}, so TVs and phones find it by themselves.` : lan.why ? esc(lan.why) : 'Asking your router for an address…';
+    const n = d.net, home = homeAddr(n), out = outsideAddr(n, d);
     const p = bk && bk.plan;
     const newest = bk && bk.list.length ? bk.list[0] : null;
     const backSub = !bk ? '' : !p.set ? 'No place for backups has been chosen yet.' : !p.connected ? 'The place for backups isn\'t connected right now.' : newest ? `Last backup: ${esc(fmtTime(newest.at))}${bk.auto && p.when !== 'off' ? ` · ${p.when === 'weekly' ? 'every Sunday' : 'every night'} at ${String(p.hour).padStart(2, '0')}:00` : ''}` : 'No backup of this app yet.';
@@ -520,8 +581,8 @@ const APP_TABS = {
       ${d.update && !working ? `<section class="card hl" style="flex-direction:row;align-items:center;flex-wrap:wrap"><div class="lbl"><p>${d.update.build ? 'A newer build is ready' : 'Update to ' + esc(d.update.to)}</p><p>Its data is saved first, so you can undo it for a week.</p></div>${has('app.update') ? '<button class="btn pri" data-update>Update</button>' : ''}</section>` : ''}
       ${d.undo && !working ? `<section class="card" style="flex-direction:row;align-items:center;flex-wrap:wrap"><div class="lbl"><p>${d.undo.restore ? 'Backup put back' : d.undo.edit ? 'Changed' : 'Updated'} ${esc(fmtTime(d.undo.at))}</p><p>You can go back to ${d.undo.restore ? 'how it was just before that' : d.undo.edit ? 'the compose file as it was' : d.undo.build ? 'the previous build' : 'version ' + esc(d.undo.version)} until ${esc(fmtTime(d.undo.at + d.undoDays * 86400))}. The copy takes ${fmtBytes(d.undo.size)}.</p></div>${has('app.update') ? `<button class="btn" data-undo>${d.undo.restore ? 'Undo putting it back' : d.undo.edit ? 'Undo the change' : 'Undo the update'}</button><button class="btn" data-keepver>${d.undo.restore ? 'Keep it like this' : 'Keep this version'}</button>` : ''}</section>` : ''}
       <section class="group" aria-label="Reaching ${esc(a.name)}">
-        ${has('app.share') && !a.noGui ? lrow('Share online', shareSub, d.playitLinked ? sw('data-share', !!d.tunnel, 'Share online') : '<a class="btn" href="#/sharing">Set up</a>') : ''}
-        ${lrow('On your home network', lanSub, lan.can && lan.system && has('app.settings') ? sw('data-lan', lan.on, 'On your home network') : '')}
+        ${lrow('At home', home ? `<code class="addr">${esc(home)}</code>` : (d.lan.why ? esc(d.lan.why) : 'Getting its address…'), home ? `<button class="btn sm" data-copy="${esc(home)}">Copy</button>` : '')}
+        ${lrow('From outside', n.way === 'home' ? 'Off: only reached at home.' : out ? `<code class="addr">${esc(out)}</code> · ${n.way === 'playit' ? 'through playit' : 'through your router'}` : n.way === 'playit' ? 'Getting its address from playit…' : (n.forward && n.forward.problem ? esc(n.forward.problem) : 'Asking your router…'), (out ? `<button class="btn sm" data-copy="${esc(out)}">Copy</button>` : '') + '<button class="btn" data-goto="network">Change</button>')}
       </section>
       ${bk || (has('app.update') && !d.custom) ? `<section class="group" aria-label="Keeping it safe">
         ${bk ? lrow(p.set && bk.auto && p.when !== 'off' ? (p.when === 'weekly' ? 'Weekly backup' : 'Nightly backup') + (p.onSsd ? '' : ' to the NAS') : 'Backups', backSub, p.set && p.connected ? `<button class="btn" data-mk ${working || a.state === 'installing' || a.state === 'failed' ? 'disabled' : ''}>Back up now</button>` : bk.canManage ? '<a class="btn" href="#/backups">Choose where</a>' : '') : ''}
@@ -542,34 +603,35 @@ const APP_TABS = {
     const un = $('[data-undo]', pane); if (un) un.onclick = () => undoUpdate(id, d.undo);
     const kv = $('[data-keepver]', pane); if (kv) kv.onclick = async () => { if (await confirmDlg(d.undo.restore ? 'Keep it like this?' : 'Keep this version?', `The copy for going back to ${d.undo.restore ? 'how it was before the backup was put back' : d.undo.build ? 'the previous build' : esc(d.undo.version)} is deleted now, which frees ${fmtBytes(d.undo.size)}. ${d.undo.restore ? 'Putting the backup back' : 'The update'} can't be undone after that.`, 'Delete the copy', true)) busy(kv, async () => { await DEL(`/api/apps/${id}/undo`); redraw(); }); };
     const g = $('[data-gpu]', pane); if (g) g.onchange = async () => { try { await PUT(`/api/apps/${id}/gpu`, { on: g.checked }); toast('Saved. The app restarts to use it.'); } catch (e) { g.checked = !g.checked; oops(e); } };
-    const sh = $('[data-share]', pane); if (sh) sh.onchange = async () => { sh.disabled = true; try { await PUT(`/api/apps/${id}/share`, { on: sh.checked }); } catch (e) { oops(e); } redraw(); };
-    const ln = $('[data-lan]', pane); if (ln) ln.onchange = async () => { ln.disabled = true; try { await PUT(`/api/apps/${id}/lan`, { on: ln.checked }); toast(ln.checked ? a.name + ' restarts with its own address.' : a.name + ' restarts without its own address.'); } catch (e) { oops(e); } redraw(); };
+    $$('[data-copy]', pane).forEach((b) => b.onclick = () => copyText(b.dataset.copy));
     const mk = $('[data-mk]', pane); if (mk) mk.onclick = () => busy(mk, async () => { const r = await POST(`/api/apps/${id}/backups`); refresh();
       jobProgress(a, r.job, id, { title: 'Backing up ' + a.name, doing: 'backing up', okText: `The backup of ${a.name} is in ${p.label}.`, okToast: a.name + ' was backed up.', failToast: a.name + " wasn't backed up." }); });
-    if (d.tunnel && !d.tunnel.address) setTimeout(() => { if (WINS.get(w.key) === w && w.tab === 'overview' && !$('#layer').children.length) appPageDraw(w, id); }, 5000);
+    if (n.way === 'playit' && !out) setTimeout(() => { if (WINS.get(w.key) === w && w.tab === 'overview' && !$('#layer').children.length) appPageDraw(w, id); }, 5000);
   },
-  async lan(w, pane, d, { a, has, redraw, id }) {
-    const lan = d.lan;
-    pane.innerHTML = `<section class="group">${lrow('On your home network', !lan.can ? `${esc(a.name)} doesn't need its own address: nothing in it looks for devices at home.` : !lan.system ? 'Switched off for the whole server.' : lan.on ? (lan.ip ? `Devices at home see ${esc(a.name)} as a device of its own, at <code class="addr">${esc(lan.ip)}</code>. It finds them, and they find it.` : lan.why ? esc(lan.why) : 'Asking your router for an address…') : 'Off: devices at home reach it through this mini PC\'s address.', lan.can && lan.system && has('app.settings') ? sw('data-lan', lan.on, 'On your home network') : '')}</section>
-      ${!lan.system && can('system.manage') ? '<div><a class="btn" href="#/system">Open System</a></div>' : ''}
-      <p class="muted">With its own address, apps like Jellyfin and Home Assistant are found by TVs, phones and smart devices by themselves, and show up in your router under their own name. It needs the mini PC on a cable to the router.</p>`;
+  async network(w, pane, d, { a, has, redraw, id }) {
+    const n = d.net, lan = d.lan, many = new Set(n.ports.map((p) => p.service)).size > 1;
+    const out = (p) => p.outside ? `<code class="addr">${esc(p.outside)}</code>` : n.way === 'home' ? '<span class="muted">Not reached from outside</span>' : n.way === 'playit' ? '<span class="muted">Getting its address…</span>' : '<span class="muted">Not forwarded</span>';
+    const rows = portGroups(n.ports).map((g) => { const p = g.list[0], o = g.list.find((x) => x.outside), offHere = g.list.some((x) => x.off);
+      return `<div class="lrow"><div class="lbl"><p>${portText(g, many)}</p><p>${p.home ? `At home <code class="addr">${esc(p.home)}</code>` : '<span class="muted">Not reached at home</span>'}${offHere ? ` <span class="muted">· ${esc(a.name)} has it on its own address only: another app has this port on the mini PC</span>` : ''}</p><p>From outside ${out(o || p)}</p></div>${p.home ? `<button class="btn sm" data-copy="${esc(p.home)}">Copy</button>` : ''}${o ? `<button class="btn sm" data-copy="${esc(o.outside)}">Copy outside</button>` : ''}</div>`; }).join('');
+    const fw = n.forward;
+    const fwBox = n.way !== 'forward' || !fw ? '' : fw.problem ? `<div class="note warn">${esc(fw.problem)}</div>`
+      : fw.way === 'manual' ? `<div class="note info"><strong>Set up these forwards in your router</strong><br>Your router doesn't take requests from apps (UPnP and NAT-PMP are off, or it has neither), so it needs them set by hand, in its settings under port forwarding:${fw.ports.map((f) => `<div>Port ${f.ext} ${f.proto.toUpperCase()} → <code class="addr">${esc(f.to)}</code> port ${f.int}</div>`).join('')}Your home's address on the internet is <code class="addr">${esc(fw.public || 'unknown')}</code>.</div>`
+      : `<div class="note info">Your router forwards ${fw.ports.filter((f) => f.ok).length} of ${fw.ports.length} ports to ${esc(a.name)} (it was asked by ${fw.way === 'upnp' ? 'UPnP' : 'NAT-PMP'}). Your home's address on the internet is <code class="addr">${esc(fw.public)}</code>.${fw.ports.some((f) => !f.ok) ? ` The router said no to: ${fw.ports.filter((f) => !f.ok).map((f) => f.ext + ' ' + f.proto.toUpperCase()).join(', ')}. Another device may have those ports.` : ''}</div>`;
+    const canChange = has('app.share') && has('app.settings');
+    const nc = netChooser({ name: a.name, ports: n.ports, way: n.way, outside: a.settings.outside || null, lan: lan.ready && lan.on, lanWhy: lan.why, playitLinked: d.playitLinked });
+    pane.innerHTML = `<section class="group" aria-label="Addresses">${rows || `<div class="lrow"><p class="muted">${esc(a.name)} publishes no ports.</p></div>`}</section>
+      ${fwBox}
+      ${canChange ? `<section class="card"><form class="col" data-netform>${nc.html}<div class="note bad hide" role="alert"></div><div class="row"><button class="btn pri" data-savenet>Save</button><span class="muted">${esc(a.name)} starts again, told its new address.</span></div></form></section>` : ''}
+      <section class="group">${lrow('Its own address on your home network', !lan.can ? `${esc(a.name)} has no part that can have one.` : !lan.system ? 'Switched off for the whole server, under System.' : lan.on ? (lan.ip ? `<code class="addr">${esc(lan.ip)}</code>: devices at home see it as a device of its own, and it gets the same address every time.` : lan.why ? esc(lan.why) : 'Asking your router for an address…') : 'Off: devices at home reach it on the mini PC\'s address.', lan.can && lan.system && has('app.settings') ? sw('data-lan', lan.on, 'Its own address on your home network') : '')}</section>
+      ${!lan.system && can('system.manage') ? '<div><a class="btn" href="#/system">Open System</a></div>' : ''}`;
+    if (d.playitLinked && n.way === 'playit' && !a.noGui) { pane.insertAdjacentHTML('beforeend', secureBox({ secure: d.secure, premium: d.playitPremium, port: d.port, what: 'each app', canSetUp: true })); secureWire(pane, redraw, async () => !!(await GET(`/api/apps/${id}`)).secure); }
+    if (d.sharingNote && n.way !== 'home') pane.insertAdjacentHTML('beforeend', `<div class="note info">${esc(d.sharingNote)}</div>`);
+    $$('[data-copy]', pane).forEach((b) => b.onclick = () => copyText(b.dataset.copy));
+    const form = $('[data-netform]', pane);
+    if (form) { nc.wire(form); form.onsubmit = (e) => { e.preventDefault(); const note = $('.note.bad[role=alert]', form); note.classList.add('hide'); const r = nc.read(form);
+      busy($('[data-savenet]', form), async () => { try { await PUT(`/api/apps/${id}/net`, { way: r.net, outside: r.net === 'home' ? null : r.outside }); toast(a.name + ' starts again with its new address.'); redraw(); } catch (err) { note.textContent = err.message; note.classList.remove('hide'); } }); }; }
     const ln = $('[data-lan]', pane); if (ln) ln.onchange = async () => { ln.disabled = true; try { await PUT(`/api/apps/${id}/lan`, { on: ln.checked }); toast(ln.checked ? a.name + ' restarts with its own address.' : a.name + ' restarts without its own address.'); } catch (e) { oops(e); } redraw(); };
-  },
-  async folders(w, pane, d, { a, redraw, id }) {
-    pane.innerHTML = `<p class="muted">Big files live in the folders below. ${esc(a.name)}'s own data always stays on this mini PC's SSD.</p>
-      ${d.folders.length ? `<section class="group">${d.folders.map((f, i) => lrow(esc(f.label), `${esc(f.rootLabel)}${f.path && f.path !== '/' ? esc(f.path.replace(/\//g, ' › ')) : ''}${f.connected ? '' : ' · not connected'}`, `<button class="btn" data-ch="${i}">Change</button>`)).join('')}</section>` : `<p>${esc(a.name)} doesn't use any big-file folders.</p>`}`;
-    $$('[data-ch]', pane).forEach((b) => b.onclick = async () => { const f = d.folders[+b.dataset.ch]; const p = await pickFolder(f.label); if (!p) return;
-      busy(b, async () => { await PUT(`/api/apps/${id}/folders`, { key: f.key, root: p.root, path: p.path }); toast('Folder changed. The app restarts to use it.'); redraw(); }); });
-  },
-  async sharing(w, pane, d, { a, redraw, id }) {
-    pane.innerHTML = `<p class="muted">Reach ${esc(a.name)} from outside your home through playit.gg. No router setup needed.</p>
-      ${!d.playitLinked ? `<div class="note info">Link a playit account first.</div><div><a class="btn pri" href="#/sharing">Set up sharing</a></div>` : `
-      <section class="group">${lrow(`Share ${esc(a.name)} online`, d.tunnel ? (d.tunnel.address ? `${esc(d.tunnel.address)} · anyone with this address reaches ${esc(a.name)}'s own sign-in page. Use a strong password there.` : 'Getting its address from playit…') : 'Off: only reachable at home.', (d.tunnel && d.tunnel.address ? '<button class="btn" data-copy1>Copy</button>' : '') + sw('data-sw', !!d.tunnel, `Share ${a.name} online`))}</section>`}`;
-    if (d.sharingNote) pane.insertAdjacentHTML('beforeend', `<div class="note info">${esc(d.sharingNote)}</div>`);
-    if (d.playitLinked) { pane.insertAdjacentHTML('beforeend', secureBox({ secure: d.secure, premium: d.playitPremium, port: d.port, what: 'each app', canSetUp: true })); secureWire(pane, redraw, async () => !!(await GET(`/api/apps/${id}`)).secure); }
-    const s = $('[data-sw]', pane); if (s) s.onchange = async () => { s.disabled = true; try { await PUT(`/api/apps/${id}/share`, { on: s.checked }); } catch (e) { oops(e); } redraw(); };
-    const cp = $('[data-copy1]', pane); if (cp) cp.onclick = () => copyText(d.tunnel.address);
-    if (d.tunnel && !d.tunnel.address) setTimeout(() => { if (WINS.get(w.key) === w && w.tab === 'sharing' && !$('#layer').children.length) appPageDraw(w, id); }, 5000);
+    if (n.way === 'playit' && n.ports.some((p) => !p.outside && (a.settings.outside == null || a.settings.outside.includes(portKey(p))))) setTimeout(() => { if (WINS.get(w.key) === w && w.tab === 'network' && !$('#layer').children.length) appPageDraw(w, id); }, 5000);
   },
   async access(w, pane, d, { a, id }) {
     const acc = await GET(`/api/apps/${id}/access`);
@@ -681,7 +743,7 @@ async function setSharing(w, pane) {
   pane.innerHTML = pageHead('Sharing online', 'Reach your apps from outside your home, through playit.gg.') + `
     ${p.linked ? `<section class="card" style="flex-direction:row;align-items:center;flex-wrap:wrap"><span class="dot ${p.agentRunning ? '' : 'warn'}" style="width:.65em;height:.65em"></span><div class="lbl"><p>Connected to playit${p.premium ? ' · Premium' : ''}</p><p>${p.agentRunning ? 'The playit agent is running on this mini PC.' : 'The playit agent isn\'t running.'} <a href="https://playit.gg/account" target="_blank" rel="noopener">Open playit.gg</a></p></div>${d.canAccount ? '<button class="btn" data-unlink>Unlink</button>' : ''}</section>${p.problem ? `<div class="note warn">${esc(p.problem)}</div>` : ''}`
       : d.canAccount ? `<section class="card"><h2>Link playit</h2><p class="muted">playit.gg is a free service that gives your apps an address on the internet, without changing anything on your router.</p><div data-link></div></section>` : '<div class="note info">Sharing online isn\'t set up on this server yet. Ask the owner.</div>'}
-    ${p.linked ? `<section class="group" aria-label="Shared apps"><div class="gh"><h2>Shared apps</h2></div>${apps.map(tunRow).join('') || '<div class="lrow"><p class="muted">No app is shared online. Turn it on on an app\'s page, under Share online.</p></div>'}</section>
+    ${p.linked ? `<section class="group" aria-label="Shared apps"><div class="gh"><h2>Shared apps</h2></div>${apps.map(tunRow).join('') || '<div class="lrow"><p class="muted">No app is shared through playit. Choose playit on an app\'s Network tab.</p></div>'}</section>
     <section class="group" aria-label="Shared ports"><div class="gh"><h2>Shared ports</h2>${d.canPorts ? '<button class="btn pri" data-port>Share a port</button>' : ''}</div>${ports.map(tunRow).join('') || '<div class="lrow"><p class="muted">For things without their own switch, like a game server made inside Pterodactyl.</p></div>'}</section>` : ''}
     ${p.linked && d.canRemote ? `<section class="group" aria-label="ZeroOS itself">${lrow('Reach ZeroOS from outside', d.remote.on ? (d.remote.address ? `${esc(d.remote.address)} · the first time, your browser warns that it doesn't know this site's certificate. That is expected: ZeroOS makes its own. Choose "Advanced" and continue.` : 'Getting its address from playit…') : 'Open this page when you are away from home.', (d.remote.on && d.remote.address ? `<button class="btn" data-copy="${esc(d.remote.address)}">Copy</button>` : '') + sw('data-remote', d.remote.on, 'Reach ZeroOS from outside', !d.remote.on && !d.twoStep))}
       ${!d.remote.on && !d.twoStep ? '<div class="lrow"><p class="muted" style="flex:1">Turn on two-step sign-in for your account first. It protects ZeroOS once it can be reached from the internet.</p><a class="btn" href="#/profile">Go to Profile</a></div>' : ''}</section>

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/MightyX3N/zeroos/internal/apps"
 	"net/http"
 	"os/exec"
 	"strconv"
@@ -105,7 +106,7 @@ func (s *Server) reconnectShare(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	s.Apps.Reconcile()
+	s.Apps.NASBack()
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -121,7 +122,7 @@ func (s *Server) shareLogin(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	s.Apps.Reconcile()
+	s.Apps.NASBack()
 	ok(w, map[string]bool{"ok": true})
 }
 
@@ -314,10 +315,8 @@ func (s *Server) tunnelQuotaOK(u *auth.User) error {
 	return nil
 }
 
+// appShare is the older switch for sharing an app online: on means playit, off means home only.
 func (s *Server) appShare(w http.ResponseWriter, r *http.Request) {
-	u := userOf(r)
-	id := r.PathValue("id")
-	a, _ := s.Apps.Get(id)
 	var in struct {
 		On bool `json:"on"`
 	}
@@ -325,25 +324,64 @@ func (s *Server) appShare(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	var tid int64
-	var pid string
-	exists := s.C.DB.QueryRow(`SELECT id,playit_id FROM tunnels WHERE kind='app' AND app_id=?`, id).Scan(&tid, &pid) == nil
-	if in.On && !exists {
-		pid, err := s.Playit.CreateTunnel("ZeroOS - "+a.Name, a.PublicPort(), "tcp")
-		s.log(r, "shared online", a.Name, id, err == nil, errText(err))
-		if err != nil {
-			failErr(w, err)
-			return
-		}
-		_, _ = s.C.DB.Exec(`INSERT INTO tunnels(kind,app_id,name,local_port,proto,playit_id,created_by,created) VALUES('app',?,?,?,?,?,?,?)`, id, a.Name, a.PublicPort(), "tcp", pid, u.ID, time.Now().Unix())
-		go s.chaseAddresses()
+	way := apps.NetHome
+	if in.On {
+		way = apps.NetPlayit
 	}
-	if !in.On && exists {
-		err := s.Playit.DeleteTunnel(pid)
-		s.log(r, "stopped sharing online", a.Name, id, err == nil, errText(err))
-		_, _ = s.C.DB.Exec(`DELETE FROM tunnels WHERE id=?`, tid)
+	s.setNet(w, r, way)
+}
+
+// appNet changes how an app is reached: home, playit or forward.
+func (s *Server) appNet(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Way string `json:"way"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		failErr(w, err)
+		return
+	}
+	s.setNet(w, r, in.Way)
+}
+
+func (s *Server) setNet(w http.ResponseWriter, r *http.Request, way string) {
+	id := r.PathValue("id")
+	a, _ := s.Apps.Get(id)
+	if way != apps.NetHome && !s.Auth.CanApp(userOf(r), id, "app.share") {
+		fail(w, 403, "You don't have permission to do that.")
+		return
+	}
+	if way == apps.NetPlayit && !s.Playit.Linked() {
+		fail(w, 400, "Link a playit account first, under Sharing online.")
+		return
+	}
+	err := s.Apps.SetNet(id, way)
+	what := map[string]string{apps.NetHome: "made reachable only at home", apps.NetPlayit: "shared online with playit", apps.NetForward: "shared online with port forwarding"}[way]
+	s.log(r, what, a.Name, id, err == nil, errText(err))
+	if err != nil {
+		failErr(w, err)
+		return
 	}
 	ok(w, map[string]bool{"ok": true})
+}
+
+// migrateSharing: apps shared online before there were three ways are apps
+// reached through playit now, with only their page outside, as before.
+func (s *Server) migrateSharing() {
+	rows, err := s.C.DB.Query(`SELECT DISTINCT app_id FROM tunnels WHERE kind='app'`)
+	if err != nil {
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		s.Apps.AdoptTunnel(id)
+	}
 }
 
 func (s *Server) sharePort(w http.ResponseWriter, r *http.Request) {
@@ -393,6 +431,17 @@ func (s *Server) removeTunnel(w http.ResponseWriter, r *http.Request) {
 	allowed := u.Can("playit.tunnels.all") || (kind == "port" && by == u.ID) || (kind == "app" && s.Auth.CanApp(u, appID, "app.share"))
 	if !allowed {
 		fail(w, 403, "You don't have permission to do that.")
+		return
+	}
+	if kind == "app" {
+		// an app's tunnels go with how it is reached: it is now only reached at home
+		err := s.Apps.SetNet(appID, apps.NetHome)
+		s.log(r, "made reachable only at home", name, appID, err == nil, errText(err))
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		ok(w, map[string]bool{"ok": true})
 		return
 	}
 	err = s.Playit.DeleteTunnel(pid)

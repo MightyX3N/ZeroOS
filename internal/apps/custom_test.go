@@ -65,16 +65,42 @@ func TestCheckCompose(t *testing.T) {
 		"empty":    "  ",
 		"not yaml": "services:\n  web:\n image: x",
 		"nothing":  "volumes:\n  x:\n",
-		"build":    "services:\n  web:\n    build: .\n",
-		"env_file": "services:\n  web:\n    image: x\n    env_file: .env\n",
 		"no image": "services:\n  web:\n    ports: [\"80:80\"]\n",
 	} {
 		if _, _, err := CheckCompose(text); err == nil {
 			t.Errorf("%s: should be refused", name)
 		}
 	}
+	// what Docker runs, ZeroOS runs: parts built from source, settings files
+	for name, text := range map[string]string{
+		"build":    "services:\n  web:\n    build: .\n",
+		"env_file": "services:\n  web:\n    image: x\n    env_file: .env\n",
+		"extends":  "services:\n  web:\n    extends:\n      file: common.yml\n      service: web\n",
+	} {
+		c, _, err := CheckCompose(text)
+		if err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+		if name == "env_file" && (len(c.Files) != 1 || c.Files[0] != ".env") {
+			t.Errorf("the settings file is asked for: %v", c.Files)
+		}
+	}
+	// settings that hold the app's own address; not ones about its other parts
+	c, _, _ = CheckCompose("services:\n  app:\n    image: x\n    environment:\n      BASE_URL: http://localhost:8080\n      DOMAIN: example.com\n      OLLAMA_URL: http://ollama:11434\n      COOKIE_SECURE: \"false\"\n      PUBLIC_URL: ${PUBLIC_URL}\n      LISTEN_ADDR: 0.0.0.0:8080\n  ollama:\n    image: ollama/ollama\n")
+	var got []string
+	for _, a := range c.Addr {
+		got = append(got, a.Key)
+	}
+	if strings.Join(got, ",") != "BASE_URL,DOMAIN" {
+		t.Errorf("address settings = %v", got)
+	}
+	if len(c.AddrVars) != 1 || c.AddrVars[0] != "PUBLIC_URL" {
+		t.Errorf("address variables = %v", c.AddrVars)
+	}
 }
 
+// An app of your own runs its compose file exactly as written; ZeroOS's own
+// file next to it only adds.
 func TestBuildCustom(t *testing.T) {
 	dir := t.TempDir()
 	req := CustomRequest{Name: "My site", Compose: pastedCompose, Page: CustomPage{Kind: "port", Service: "web", Port: 80}}
@@ -85,56 +111,47 @@ func TestBuildCustom(t *testing.T) {
 	if !ok || cfg.NoGUI {
 		t.Fatal("recipe not read back")
 	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "docker-compose.yml")); string(b) != pastedCompose {
+		t.Fatal("the compose file isn't kept exactly as written")
+	}
 	plan, err := loadCompose(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := buildInput{AppID: "my-site", DataDir: "/ssd/apps/my-site/data", Port: 20007, Custom: &cfg.Custom,
-		Folders: map[string]string{"/mnt/photos": "/mnt/zeroos/Media/Photos"}}
+	in := buildInput{AppID: "my-site", DataDir: "/ssd/apps/my-site/data", Port: 8080, Custom: &cfg.Custom,
+		Folders: map[string]string{"/mnt/photos": "/mnt/zeroos/Media/Photos"},
+		LAN:     &LANLease{IP: "192.168.1.40", MAC: "02:00:00:00:00:01"}}
 	yml, err := plan.Build(in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := string(yml)
 	for _, want := range []string{
-		"20007:80", // the page moved to ZeroOS's port
-		"8443:443", // other ports as written
-		"/ssd/apps/my-site/data/files/conf:/etc/nginx/conf.d", // relative folders land in the app's folder
-		"webdata:/usr/share/nginx/html",                       // named volumes stay volumes
-		"device: /ssd/apps/my-site/data/volumes/webdata",      // but their files live in the app's folder
-		"device: /ssd/apps/my-site/data/volumes/dbdata",
-		"/mnt/zeroos/Media/Photos:/photos:ro", // the picked folder replaces the written one
-		"/var/run/docker.sock:/var/run/docker.sock",
-		"com.example.note=keep me", "zeroos.app=my-site",
-		"container_name: mysite", "inner",
-		"restart: unless-stopped",
+		"zeroos.app: my-site",                            // its label on every part
+		"/mnt/zeroos/Media/Photos:/photos:ro",            // the folder picked in place of the one written
+		"device: /ssd/apps/my-site/data/volumes/webdata", // named volumes keep their files in the app's folder
+		"ipv4_address: 192.168.1.40",                     // its own home address, for the part with the page
+		"gw_priority: 1",                                 // its own network stays the one its ports are published on
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("compose file lacks %q", want)
+			t.Errorf("ZeroOS's file lacks %q:\n%s", want, out)
 		}
 	}
-	for _, not := range []string{"8080:80", "/mnt/photos:", "version:"} {
+	for _, not := range []string{"8080", "8443", "restart", "container_name", "image", "./conf", "docker.sock"} {
 		if strings.Contains(out, not) {
-			t.Errorf("compose file still has %q", not)
+			t.Errorf("ZeroOS's file changes %q, which stays as written:\n%s", not, out)
 		}
 	}
-	dirs := strings.Join(plan.dirsToCreate(in), " ")
-	for _, want := range []string{"/data/volumes/webdata", "/data/volumes/dbdata", "/data/files/conf"} {
-		if !strings.Contains(dirs, want) {
-			t.Errorf("folder %s isn't made beforehand: %s", want, dirs)
-		}
+	if dirs := strings.Join(plan.dirsToCreate(in), " "); strings.Contains(dirs, "conf") {
+		t.Errorf("folders written in the file are Docker's to make: %s", dirs)
 	}
-	// a page on a fixed port: nothing is moved
-	req.Page = CustomPage{Kind: "fixed", Port: 8080}
-	_ = writeCustomRecipe(dir, "my-site", req)
-	cfg, _ = readCustom(dir)
-	in.Custom, in.Port = &cfg.Custom, 8080
+	// a port another app has on the mini PC stays on the app's own address only
+	in.Off = map[string]bool{portKey("web", 8080, "tcp"): true}
+	in.Extra = map[string][]string{"web": {"127.0.0.1:31000:80"}}
 	yml, _ = plan.Build(in)
-	if !strings.Contains(string(yml), "8080:80") {
-		t.Error("with a fixed page port the file's ports stay as written")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "docker-compose.yml")); err != nil {
-		t.Error(err)
+	out = string(yml)
+	if !strings.Contains(out, "!override") || strings.Contains(out, "8080:80") || !strings.Contains(out, "8443:443") || !strings.Contains(out, "127.0.0.1:31000:80") {
+		t.Errorf("ports:\n%s", out)
 	}
 }
 

@@ -4,7 +4,9 @@ go 1.26.0
 
 require (
 	github.com/hirochachacha/go-smb2 v1.1.0
+	github.com/huin/goupnp v1.3.1
 	github.com/insomniacslk/dhcp v0.0.0-20261014062924-c6bb46ad3f3a
+	github.com/jackpal/go-nat-pmp v1.1.0
 	github.com/vishvananda/netlink v1.3.1
 	github.com/vishvananda/netns v0.0.5
 	golang.org/x/crypto v0.59.0

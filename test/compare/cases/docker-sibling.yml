@@ -1,0 +1,11 @@
+# An app that has Docker start containers with its own folders, the way
+# Pterodactyl's and Pelican's Wings do: the folder must be at the same place
+# inside the app and on the computer itself.
+services:
+  wings:
+    image: docker:cli
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/zcompare/:/var/lib/zcompare/
+    entrypoint: ["sh", "-c", "mkdir -p /var/lib/zcompare/volumes/abc && echo hello > /var/lib/zcompare/volumes/abc/f && docker rm -f zcompare-child >/dev/null 2>&1; docker run --name zcompare-child -v /var/lib/zcompare/volumes/abc:/data alpine cat /data/f; sleep 3600"]

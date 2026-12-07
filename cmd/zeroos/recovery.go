@@ -315,6 +315,8 @@ func revertSettings(cfg core.Config, b *core.SettingsBackup) error {
 			_ = os.Remove(filepath.Dir(b.KeptApps))
 		}
 	}
+	// once, ZeroOS starts the apps of these settings that have no containers now
+	_ = os.WriteFile(filepath.Join(cfg.DataDir, "start-apps"), nil, 0o600)
 	fmt.Println("Starting ZeroOS...")
 	if err := startService(cfg); err != nil {
 		return err

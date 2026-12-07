@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,7 +56,7 @@ type UpdateInfo struct {
 	Build bool   `json:"build"` // same version, but a newer build of it can be downloaded
 }
 
-var recipeFiles = []string{"config.json", "docker-compose.json", "docker-compose.yml"}
+var recipeFiles = []string{"config.json", "docker-compose.json", "docker-compose.yml", "files.json"}
 
 func (m *Manager) recipeDir(id string) string { return filepath.Join(m.appDir(id), "recipe") }
 func (m *Manager) undoDir(id string) string   { return filepath.Join(m.appDir(id), "undo") }
@@ -331,7 +332,14 @@ func (m *Manager) runUpdate(job *Job, id string, noUndo bool, change *recipeChan
 			job.finish(errors.New("Couldn't save the new compose file, so the app was not changed."))
 			return
 		}
-		a.Name, a.Port, a.Folders, a.Settings.Env = change.name, change.port, change.folders, change.env
+		a.Name, a.Port, a.Folders, a.Settings.Env, a.Settings.Tell = change.name, change.port, change.folders, change.env, change.tell
+		a.Settings.Outside = change.outside
+		if change.net != a.NetOf() {
+			if a.NetOf() == NetForward {
+				m.Unforward(a)
+			}
+			a.Settings.Net, a.Settings.Forward = change.net, nil
+		}
 		_, _ = m.c.DB.Exec(`UPDATE apps SET name=?, port=? WHERE id=?`, a.Name, a.Port, id)
 	case !up.Build:
 		if err := copyRecipe(sa.dir, recipe); err != nil {
@@ -373,7 +381,7 @@ func (m *Manager) runUpdate(job *Job, id string, noUndo bool, change *recipeChan
 		return
 	}
 	job.step("Downloading the new version")
-	if err := m.compose(id, job, "pull", "--ignore-buildable"); err != nil {
+	if err := m.compose(id, job, "pull", "--ignore-pull-failures"); err != nil {
 		if err2 := m.compose(id, job, "pull"); err2 != nil && !m.imagesPresent(id) {
 			fail("The new version couldn't be downloaded.")
 			return
@@ -386,8 +394,8 @@ func (m *Manager) runUpdate(job *Job, id string, noUndo bool, change *recipeChan
 	}
 	job.step("Checking that it works")
 	if !m.comesUp(a) {
-		fail("The new version didn't start properly.")
-		return
+		// It started; whether it works is for you to say, not for ZeroOS to guess.
+		job.log("Its page doesn't answer yet, or part of it keeps stopping. It is left running as Docker runs it; if it doesn't work, undo the change on its page.")
 	}
 	if wasState == "stopped" {
 		_ = m.compose(id, nil, "stop")
@@ -437,7 +445,7 @@ func (m *Manager) comesUp(a *App) bool {
 		if a.NoGUI {
 			return true
 		}
-		resp, err := client.Get(a.LocalURL())
+		resp, err := client.Get(m.localURL(a))
 		if err != nil {
 			m.CheckScheme(a)
 			return false
@@ -618,12 +626,53 @@ func (m *Manager) Recover() {
 			_ = m.ensureRecipe(a)
 		}
 	}
-	// Apps that should run but have no containers (after their settings were
-	// put back, or after a reset was undone) are started again. Apps on the
-	// NAS are left to Reconcile, which waits for the NAS.
+	// Apps of your own (and CasaOS ones) from before they ran exactly as written:
+	// once, they start again that way, with their ports as their file writes them.
+	for _, a := range list {
+		if _, ok := readCustom(m.recipeDir(a.ID)); !ok || a.State == "failed" {
+			continue
+		}
+		if _, err := os.Stat(m.ownFile(a.ID)); err == nil {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(m.recipeDir(a.ID), "docker-compose.yml")); err == nil {
+			if cfg, ok := readCustom(m.recipeDir(a.ID)); ok {
+				if p := customPagePort(string(b), cfg.Custom.Page); p != a.Port {
+					a.Port = p
+					_, _ = m.c.DB.Exec(`UPDATE apps SET port=? WHERE id=?`, p, a.ID)
+				}
+			}
+		}
+		if a.Catalog == "custom" {
+			m.foldersAsWritten(a)
+		}
+		go func(id, name string, running bool) {
+			if !m.lock(id) {
+				return
+			}
+			defer m.unlock(id)
+			if err := m.writeCompose(id, false); err != nil {
+				log.Printf("%s: %v", id, err)
+				return
+			}
+			if running {
+				if err := m.compose(id, nil, "up", "-d", "--remove-orphans"); err == nil {
+					m.c.Log("system", "now runs its compose file exactly as written", name, id, true, "")
+				}
+			}
+		}(a.ID, a.Name, a.Settings.Desired == "running")
+	}
+	// Docker itself starts apps again, by their restart rules. Only right after
+	// "zeroos revert" put settings back (it leaves a note) are apps that should
+	// run but have no containers started, once.
+	note := filepath.Join(m.c.Cfg.DataDir, "start-apps")
+	if _, err := os.Stat(note); err != nil {
+		return
+	}
+	_ = os.Remove(note)
 	live := liveStates()
 	for _, a := range list {
-		if a.State == "failed" || a.Settings.Desired != "running" || len(live[a.ID]) > 0 || len(a.NASRoots()) > 0 {
+		if a.State == "failed" || a.Settings.Desired != "running" || len(live[a.ID]) > 0 {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(m.appDir(a.ID), "docker-compose.yml")); err != nil {
@@ -635,4 +684,68 @@ func (m *Manager) Recover() {
 			}
 		}(a.ID, a.Name)
 	}
+}
+
+// foldersAsWritten puts the folders an older ZeroOS moved by itself into the
+// app's own folder back where the compose file writes them, files and all.
+// Folders someone chose (on the NAS, or elsewhere) stay as they are.
+func (m *Manager) foldersAsWritten(a *App) {
+	changed := false
+	for key, p := range a.Folders {
+		if p.Root != "local" || !strings.HasPrefix(key, "/") || p.Path != "/"+a.ID+"/"+filepath.Base(key) {
+			continue
+		}
+		src, err := m.st.Resolve(p.Root, p.Path)
+		if err != nil {
+			continue
+		}
+		dst := filepath.Clean(key)
+		if err := moveInto(src, dst); err != nil {
+			log.Printf("%s: putting %s back at %s: %v", a.ID, src, dst, err)
+			continue
+		}
+		delete(a.Folders, key)
+		changed = true
+		m.c.Log("system", "put a folder back where its compose file writes it", a.Name+" ("+dst+")", a.ID, true, "")
+	}
+	if changed {
+		m.saveSettings(a)
+	}
+}
+
+// moveInto moves the files of src into dst, which may not exist yet. Folders
+// that are in both are merged; a file already in dst is never replaced (the
+// one in src then stays where it was).
+func moveInto(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if os.IsNotExist(err) {
+		return os.MkdirAll(dst, 0o755)
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if st, err := os.Lstat(to); err == nil {
+			if st.IsDir() && e.IsDir() {
+				if err := moveInto(from, to); err != nil {
+					return err
+				}
+			} else {
+				log.Printf("%s stays where it is: %s is there already", from, to)
+			}
+			continue
+		}
+		if err := os.Rename(from, to); err != nil {
+			if out, err := exec.Command("cp", "-a", from, to).CombinedOutput(); err != nil {
+				return fmt.Errorf("%s", strings.TrimSpace(string(out)))
+			}
+			_ = os.RemoveAll(from)
+		}
+	}
+	_ = os.Remove(src) // only when it is empty now
+	return nil
 }

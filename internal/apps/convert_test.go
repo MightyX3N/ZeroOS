@@ -33,7 +33,7 @@ func TestConvert(t *testing.T) {
 		"/mnt/zeroos/Media/Films:/media/data",         // the picked NAS folder
 		"20000:8096",                                  // the port ZeroOS picked
 		"7359:7359/udp",
-		`restart: "no"`, // apps on the NAS are started by ZeroOS, after the NAS is connected
+		"restart: unless-stopped", // Docker keeps it running; the NAS is connected before Docker starts
 		"zeroos.app: jellyfin",
 	} {
 		if !strings.Contains(yml, want) {
@@ -45,11 +45,6 @@ func TestConvert(t *testing.T) {
 	}
 	if dirs := plan.dirsToCreate(in); len(dirs) != 1 || dirs[0] != "/ssd/apps/jellyfin/data/data/config" {
 		t.Errorf("dirsToCreate = %v", dirs)
-	}
-	in.UsesNAS = false
-	out, _ = plan.Build(in)
-	if !strings.Contains(string(out), "restart: unless-stopped") {
-		t.Errorf("apps without NAS folders should restart by themselves")
 	}
 }
 

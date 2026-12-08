@@ -218,6 +218,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/apps/{id}/net", s.needApp("app.share", s.appNet))
 	mux.HandleFunc("POST /api/apps/{id}/update", s.needApp("app.update", s.appUpdate))
 	mux.HandleFunc("POST /api/apps/{id}/check", s.needApp("app.update", s.appCheck))
+	mux.HandleFunc("POST /api/apps/check", s.signedIn(s.appsCheck))
 	mux.HandleFunc("POST /api/apps/{id}/undo", s.needApp("app.update", s.appUndo))
 	mux.HandleFunc("DELETE /api/apps/{id}/undo", s.needApp("app.update", s.appDropUndo))
 	mux.HandleFunc("GET /api/apps/{id}/access", s.needApp("app.access", s.appAccess))

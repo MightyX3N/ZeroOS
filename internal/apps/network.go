@@ -55,6 +55,7 @@ type AppPort struct {
 	Off       bool   `json:"off"`       // left off this mini PC: another app has that port here
 	Home      string `json:"home"`      // where devices at home reach it ("" when they can't)
 	Outside   string `json:"outside"`   // where people outside reach it ("" when they can't, or not yet)
+	HostNet   bool   `json:"hostNet"`   // its part runs on the mini PC's own network: the port is the mini PC's
 	HomeOnly  bool   `json:"homeOnly"`  // only of use at home (for finding the app), so not suggested for outside
 	Local     int    `json:"-"`         // where playit's agent reaches it on this computer
 }
@@ -65,6 +66,16 @@ func (p AppPort) key() string { return fmt.Sprintf("%s/%d/%s", p.Service, p.Cont
 // put a store app's page.
 func (p *composePlan) ports(in buildInput) []AppPort {
 	var out []AppPort
+	hostPage := func(svc string, port int) {
+		for _, x := range out {
+			if x.Page {
+				return
+			}
+		}
+		if port > 0 {
+			out = append(out, AppPort{Service: svc, Container: port, Host: port, Proto: "tcp", Page: true, HostNet: true})
+		}
+	}
 	add := func(svc string, host, target int, proto string, page bool) {
 		if proto != "udp" {
 			proto = "tcp"
@@ -86,7 +97,15 @@ func (p *composePlan) ports(in buildInput) []AppPort {
 		for _, n := range names {
 			sm, _ := services[n].(map[string]any)
 			if nm, _ := sm["network_mode"].(string); nm != "" {
-				continue // on another network: its ports aren't published
+				// on the mini PC's own network (or another part's): ports aren't
+				// published, the part listens on the mini PC's address itself
+				if nm == "host" {
+					x, _ := sm["x-runtipi"].(map[string]any)
+					if main, _ := x["is_main"].(bool); main && in.Custom == nil {
+						hostPage(n, in.Port)
+					}
+				}
+				continue
 			}
 			if in.Custom == nil {
 				x, _ := sm["x-runtipi"].(map[string]any)
@@ -106,10 +125,24 @@ func (p *composePlan) ports(in buildInput) []AppPort {
 				add(n, host, target, proto, page)
 			}
 		}
+		if in.Custom != nil && in.Custom.Page.Kind == "fixed" {
+			// a page on a port the app opens on the mini PC itself
+			svc := ""
+			for _, n := range names {
+				sm, _ := services[n].(map[string]any)
+				if nm, _ := sm["network_mode"].(string); nm == "host" && svc == "" {
+					svc = n
+				}
+			}
+			hostPage(svc, in.Custom.Page.Port)
+		}
 		return out
 	}
 	for _, s := range p.services {
 		if s.NetworkMode != "" {
+			if s.NetworkMode == "host" && s.IsMain {
+				hostPage(s.Name, in.Port)
+			}
 			continue
 		}
 		if s.IsMain && s.InternalPort.String() != "" && in.Port > 0 {
@@ -265,8 +298,8 @@ func (m *Manager) planHost(a *App, ports []AppPort) (map[string]bool, []AppPort,
 	used := hostPorts()
 	off := map[string]bool{}
 	for i, p := range ports {
-		if p.Host <= 0 {
-			continue
+		if p.Host <= 0 || p.HostNet {
+			continue // Docker doesn't publish it: the app opens it itself
 		}
 		who := m.whoHas(p.Host, p.Proto, project(a.ID), used)
 		if who == "" {
@@ -337,6 +370,9 @@ func (m *Manager) tunnelPorts(a *App, ports []AppPort) ([]AppPort, map[string][]
 		}
 		local, have := a.Settings.TunnelPorts[key]
 		onHost := p.Host > 0 && !p.Off
+		if p.HostNet {
+			have, local = true, p.Host // it is on the mini PC itself; nothing can be added there
+		}
 		if !have || local == 0 || (local == p.Host && !onHost) {
 			if onHost {
 				local = p.Host
@@ -347,7 +383,7 @@ func (m *Manager) tunnelPorts(a *App, ports []AppPort) ([]AppPort, map[string][]
 		}
 		keep[key] = local
 		ports[i].Local = local
-		if local != p.Host || !onHost {
+		if !p.HostNet && (local != p.Host || !onHost) {
 			spec := fmt.Sprintf("127.0.0.1:%d:%d", local, p.Container)
 			if p.Proto == "udp" {
 				spec += "/udp"
@@ -710,6 +746,9 @@ var PublicIP = func() string {
 
 // NetInfo is everything about how an app is reached, for its page.
 type NetInfo struct {
+	HostIP  string      `json:"hostIp"`  // the mini PC's own address at home
+	OwnIP   string      `json:"ownIp"`   // the app's own address at home ("" when it has none)
+	HostNet bool        `json:"hostNet"` // a part of it runs on the mini PC's own network
 	Way     string      `json:"way"`
 	Ports   []AppPort   `json:"ports"`
 	Address Address     `json:"address"`
@@ -731,7 +770,49 @@ func (m *Manager) Network(a *App) NetInfo {
 	if ports == nil {
 		ports = []AppPort{}
 	}
-	return NetInfo{Way: a.NetOf(), Ports: ports, Address: addressOf(a, ports), Forward: a.Settings.Forward}
+	out := NetInfo{HostIP: hostIP(), Way: a.NetOf(), Ports: ports, Address: addressOf(a, ports), Forward: a.Settings.Forward, HostNet: plan.usesHostNet()}
+	if a.Settings.LAN != nil && plan.lanService(in) != "" {
+		out.OwnIP = a.Settings.LAN.IP
+	}
+	return out
+}
+
+// usesHostNet tells whether a part runs on the computer's own network.
+func (p *composePlan) usesHostNet() bool {
+	if p.yamlDoc != nil {
+		services, _ := p.yamlDoc["services"].(map[string]any)
+		for _, s := range services {
+			sm, _ := s.(map[string]any)
+			if nm, _ := sm["network_mode"].(string); nm == "host" {
+				return true
+			}
+		}
+		return false
+	}
+	for _, s := range p.services {
+		if s.NetworkMode == "host" {
+			return true
+		}
+	}
+	return false
+}
+
+// HomeAddress is where the app is reached at home, for lists: its page, else
+// its own address, else the mini PC's (apps on the mini PC's own network, or
+// with no ports at all, are there).
+func (n NetInfo) HomeAddress() string {
+	if n.Address.Home != "" {
+		return strings.TrimPrefix(strings.TrimPrefix(n.Address.Home, "http://"), "https://")
+	}
+	for _, p := range n.Ports {
+		if p.Home != "" {
+			return p.Home
+		}
+	}
+	if n.OwnIP != "" {
+		return n.OwnIP
+	}
+	return n.HostIP
 }
 
 // planFor reads the app's recipe and what is known about where it runs.
@@ -760,7 +841,7 @@ func (m *Manager) markPorts(a *App, plan *composePlan, in buildInput) []AppPort 
 		off[k] = true
 	}
 	for i, p := range ports {
-		ports[i].Own = lan != "" && p.Service == lan
+		ports[i].Own = lan != "" && p.Service == lan && !p.HostNet
 		ports[i].Off = off[portKey(p.Service, p.Host, p.Proto)]
 		if k := tunnelKey(a, p); a.Settings.TunnelPorts != nil {
 			ports[i].Local = a.Settings.TunnelPorts[k]

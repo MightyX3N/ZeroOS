@@ -254,7 +254,7 @@ async function appsDraw(w) {
     return `<a class="btn" href="#/apps/${encodeURIComponent(a.id)}">Settings</a>`;
   };
   w.body.innerHTML = pageHead('Apps', S.apps.length ? `${S.apps.length} ${S.apps.length === 1 ? 'app' : 'apps'} · ${running} running` : 'No apps yet',
-    `${can('apps.custom') ? '<button class="btn" data-own>Add your own (compose file)</button>' : ''}${can('apps.install') ? '<a class="btn pri" href="#/store">Get more</a>' : ''}`) + `
+    `${S.apps.length ? '<button class="btn" data-checkall>Check for updates</button>' : ''}${can('apps.custom') ? '<button class="btn" data-own>Add your own (compose file)</button>' : ''}${can('apps.install') ? '<a class="btn pri" href="#/store">Get more</a>' : ''}`) + `
     <section class="group" aria-label="Installed apps">
       <div class="gh"><div class="chips" role="group" aria-label="Show">${filters.map((f) => `<button class="chip ${f === pick ? 'on' : ''}" data-f="${f[0]}" aria-pressed="${f === pick}">${f[1]}</button>`).join('')}</div></div>
       ${list.map((a) => `<div class="lrow" data-row="${esc(a.id)}">${icon(a.storeId, a.name)}<div class="lbl"><a href="#/apps/${encodeURIComponent(a.id)}" style="color:inherit;text-decoration:none;font-weight:600;font-size:1.02em">${esc(a.name)}</a><p class="sub" style="display:flex;align-items:center;gap:.45em;flex-wrap:wrap">${stateDot(a.state)}${esc(appStatus(a))}${a.problem && BAD.includes(a.state) ? ' · ' + esc(a.problem) : ''}${a.address ? ` · <button class="link" data-copy="${esc(a.address)}" title="Copy">${esc(a.address)}</button>` : ''}</p></div><span class="muted" style="min-width:10em" data-use="${esc(a.id)}"></span>${action(a)}</div>`).join('') || `<div class="lrow"><p class="muted">${S.apps.length ? 'No apps here.' : 'Nothing installed yet.'}</p></div>`}
@@ -265,6 +265,7 @@ async function appsDraw(w) {
   $$('[data-upd]', w.body).forEach((b) => b.onclick = () => updateApp(b.dataset.upd));
   $$('[data-row]', w.body).forEach((r) => r.addEventListener('contextmenu', (e) => { e.preventDefault(); appMenu(r.dataset.row, e.clientX, e.clientY); }));
   const own = $('[data-own]', w.body); if (own) own.onclick = () => customWizard();
+  const ca = $('[data-checkall]', w.body); if (ca) ca.onclick = () => busy(ca, async () => { try { const r = await POST('/api/apps/check'); await refresh(); appsDraw(w); toast(r.updates ? `${r.updates} ${r.updates === 1 ? 'app has' : 'apps have'} an update.` : 'Every app is up to date.'); } catch (e) { oops(e); } });
   appsUsage(w);
 }
 
@@ -535,7 +536,9 @@ async function undoUpdate(id, undo) {
 // --- one app's page ----------------------------------------------------------------------------
 // homeAddr / outsideAddr: where an app is reached, for showing and copying.
 const bare = (u) => (u || '').replace(/^https?:\/\//, '');
-function homeAddr(n) { if (n.address.home) return bare(n.address.home); const p = n.ports.find((x) => x.home); return p ? p.home : ''; }
+function homeAddr(n) { if (n.address.home) return bare(n.address.home); const p = n.ports.find((x) => x.home); return p ? p.home : n.ownIp || ''; }
+// lanWaiting: the router is still being asked for the app's own address
+const lanWaiting = (lan) => lan.can && lan.system && lan.on && !lan.ip && !lan.why;
 function outsideAddr(n, d) { if (n.way === 'home') return ''; if (d && d.secure && d.secure.address) return d.secure.address; const p = n.ports.find((x) => x.page && x.outside) || n.ports.find((x) => x.outside); return p ? p.outside : ''; }
 function appPage(w, id, tab) {
   w.appId = id; w.tab = tab;
@@ -581,12 +584,14 @@ const APP_TABS = {
       ${d.update && !working ? `<section class="card hl" style="flex-direction:row;align-items:center;flex-wrap:wrap"><div class="lbl"><p>${d.update.build ? 'A newer build is ready' : 'Update to ' + esc(d.update.to)}</p><p>Its data is saved first, so you can undo it for a week.</p></div>${has('app.update') ? '<button class="btn pri" data-update>Update</button>' : ''}</section>` : ''}
       ${d.undo && !working ? `<section class="card" style="flex-direction:row;align-items:center;flex-wrap:wrap"><div class="lbl"><p>${d.undo.restore ? 'Backup put back' : d.undo.edit ? 'Changed' : 'Updated'} ${esc(fmtTime(d.undo.at))}</p><p>You can go back to ${d.undo.restore ? 'how it was just before that' : d.undo.edit ? 'the compose file as it was' : d.undo.build ? 'the previous build' : 'version ' + esc(d.undo.version)} until ${esc(fmtTime(d.undo.at + d.undoDays * 86400))}. The copy takes ${fmtBytes(d.undo.size)}.</p></div>${has('app.update') ? `<button class="btn" data-undo>${d.undo.restore ? 'Undo putting it back' : d.undo.edit ? 'Undo the change' : 'Undo the update'}</button><button class="btn" data-keepver>${d.undo.restore ? 'Keep it like this' : 'Keep this version'}</button>` : ''}</section>` : ''}
       <section class="group" aria-label="Reaching ${esc(a.name)}">
-        ${lrow('At home', home ? `<code class="addr">${esc(home)}</code>` : (d.lan.why ? esc(d.lan.why) : 'Getting its address…'), home ? `<button class="btn sm" data-copy="${esc(home)}">Copy</button>` : '')}
+        ${home ? lrow('At home', `<code class="addr">${esc(home)}</code>${n.ports.some((p) => p.hostNet) ? ' · on the mini PC\'s own network' : ''}`, `<button class="btn sm" data-copy="${esc(home)}">Copy</button>`)
+          : lanWaiting(d.lan) ? lrow('At home', 'Asking your router for its address…', '')
+          : lrow('At home', `<code class="addr">${esc(n.hostIp)}</code> · ${n.hostNet ? 'on the mini PC\'s own network, on the ports it opens itself' : 'the mini PC; it has no ports of its own'}`, `<button class="btn sm" data-copy="${esc(n.hostIp)}">Copy</button>`)}
         ${lrow('From outside', n.way === 'home' ? 'Off: only reached at home.' : out ? `<code class="addr">${esc(out)}</code> · ${n.way === 'playit' ? 'through playit' : 'through your router'}` : n.way === 'playit' ? 'Getting its address from playit…' : (n.forward && n.forward.problem ? esc(n.forward.problem) : 'Asking your router…'), (out ? `<button class="btn sm" data-copy="${esc(out)}">Copy</button>` : '') + '<button class="btn" data-goto="network">Change</button>')}
       </section>
-      ${bk || (has('app.update') && !d.custom) ? `<section class="group" aria-label="Keeping it safe">
+      ${bk || has('app.update') ? `<section class="group" aria-label="Keeping it safe">
         ${bk ? lrow(p.set && bk.auto && p.when !== 'off' ? (p.when === 'weekly' ? 'Weekly backup' : 'Nightly backup') + (p.onSsd ? '' : ' to the NAS') : 'Backups', backSub, p.set && p.connected ? `<button class="btn" data-mk ${working || a.state === 'installing' || a.state === 'failed' ? 'disabled' : ''}>Back up now</button>` : bk.canManage ? '<a class="btn" href="#/backups">Choose where</a>' : '') : ''}
-        ${has('app.update') && !d.update && !working && a.state !== 'installing' && !d.custom ? lrow('Updates', 'Up to date.', '<button class="btn" data-check>Check now</button>') : ''}
+        ${has('app.update') && !d.update && !working && a.state !== 'installing' ? lrow('Updates', d.custom ? 'Checks whether newer builds of the images it runs can be downloaded.' : 'Up to date.', '<button class="btn" data-check>Check for updates</button>') : ''}
       </section>` : ''}
       <section class="group" aria-label="Access">
         ${d.folders.length ? lrow('Folders', folderSub + ' · its own data stays on the SSD', has('app.settings') ? `<button class="btn" data-goto="folders">Change</button>` : '') : ''}
@@ -612,14 +617,15 @@ const APP_TABS = {
     const n = d.net, lan = d.lan, many = new Set(n.ports.map((p) => p.service)).size > 1;
     const out = (p) => p.outside ? `<code class="addr">${esc(p.outside)}</code>` : n.way === 'home' ? '<span class="muted">Not reached from outside</span>' : n.way === 'playit' ? '<span class="muted">Getting its address…</span>' : '<span class="muted">Not forwarded</span>';
     const rows = portGroups(n.ports).map((g) => { const p = g.list[0], o = g.list.find((x) => x.outside), offHere = g.list.some((x) => x.off);
-      return `<div class="lrow"><div class="lbl"><p>${portText(g, many)}</p><p>${p.home ? `At home <code class="addr">${esc(p.home)}</code>` : '<span class="muted">Not reached at home</span>'}${offHere ? ` <span class="muted">· ${esc(a.name)} has it on its own address only: another app has this port on the mini PC</span>` : ''}</p><p>From outside ${out(o || p)}</p></div>${p.home ? `<button class="btn sm" data-copy="${esc(p.home)}">Copy</button>` : ''}${o ? `<button class="btn sm" data-copy="${esc(o.outside)}">Copy outside</button>` : ''}</div>`; }).join('');
+      return `<div class="lrow"><div class="lbl"><p>${portText(g, many)}${p.hostNet ? ' · on the mini PC\'s own network' : ''}</p><p>${p.home ? `At home <code class="addr">${esc(p.home)}</code>` : '<span class="muted">Not reached at home</span>'}${offHere ? ` <span class="muted">· ${esc(a.name)} has it on its own address only: another app has this port on the mini PC</span>` : ''}</p><p>From outside ${out(o || p)}</p></div>${p.home ? `<button class="btn sm" data-copy="${esc(p.home)}">Copy</button>` : ''}${o ? `<button class="btn sm" data-copy="${esc(o.outside)}">Copy outside</button>` : ''}</div>`; }).join('');
     const fw = n.forward;
     const fwBox = n.way !== 'forward' || !fw ? '' : fw.problem ? `<div class="note warn">${esc(fw.problem)}</div>`
       : fw.way === 'manual' ? `<div class="note info"><strong>Set up these forwards in your router</strong><br>Your router doesn't take requests from apps (UPnP and NAT-PMP are off, or it has neither), so it needs them set by hand, in its settings under port forwarding:${fw.ports.map((f) => `<div>Port ${f.ext} ${f.proto.toUpperCase()} → <code class="addr">${esc(f.to)}</code> port ${f.int}</div>`).join('')}Your home's address on the internet is <code class="addr">${esc(fw.public || 'unknown')}</code>.</div>`
       : `<div class="note info">Your router forwards ${fw.ports.filter((f) => f.ok).length} of ${fw.ports.length} ports to ${esc(a.name)} (it was asked by ${fw.way === 'upnp' ? 'UPnP' : 'NAT-PMP'}). Your home's address on the internet is <code class="addr">${esc(fw.public)}</code>.${fw.ports.some((f) => !f.ok) ? ` The router said no to: ${fw.ports.filter((f) => !f.ok).map((f) => f.ext + ' ' + f.proto.toUpperCase()).join(', ')}. Another device may have those ports.` : ''}</div>`;
     const canChange = has('app.share') && has('app.settings');
-    const nc = netChooser({ name: a.name, ports: n.ports, way: n.way, outside: a.settings.outside || null, lan: lan.ready && lan.on, lanWhy: lan.why, playitLinked: d.playitLinked });
-    pane.innerHTML = `<section class="group" aria-label="Addresses">${rows || `<div class="lrow"><p class="muted">${esc(a.name)} publishes no ports.</p></div>`}</section>
+    const nc = netChooser({ name: a.name, ports: n.ports, way: n.way, outside: a.settings.outside || null, lan: lan.ready && lan.on && lan.can, lanWhy: lan.can ? lan.why : "", playitLinked: d.playitLinked });
+    const none = n.hostNet ? `${esc(a.name)} runs on the mini PC's own network, at <code class="addr">${esc(n.hostIp)}</code>, on the ports it opens itself.` : `${esc(a.name)} publishes no ports${n.ownIp ? `. Its own address is <code class="addr">${esc(n.ownIp)}</code>` : ''}.`;
+    pane.innerHTML = `<section class="group" aria-label="Addresses">${rows || `<div class="lrow"><p class="muted">${none}</p></div>`}</section>
       ${fwBox}
       ${canChange ? `<section class="card"><form class="col" data-netform>${nc.html}<div class="note bad hide" role="alert"></div><div class="row"><button class="btn pri" data-savenet>Save</button><span class="muted">${esc(a.name)} starts again, told its new address.</span></div></form></section>` : ''}
       <section class="group">${lrow('Its own address on your home network', !lan.can ? `${esc(a.name)} has no part that can have one.` : !lan.system ? 'Switched off for the whole server, under System.' : lan.on ? (lan.ip ? `<code class="addr">${esc(lan.ip)}</code>: devices at home see it as a device of its own, and it gets the same address every time.` : lan.why ? esc(lan.why) : 'Asking your router for an address…') : 'Off: devices at home reach it on the mini PC\'s address.', lan.can && lan.system && has('app.settings') ? sw('data-lan', lan.on, 'Its own address on your home network') : '')}</section>

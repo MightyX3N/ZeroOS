@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,5 +41,33 @@ func TestTellValue(t *testing.T) {
 	pl := Address{URL: "http://abc.gl.joinmc.link:12345", Host: "abc.gl.joinmc.link", Port: 12345}
 	if got := tellValue("http://localhost:8000", pl); got != "http://abc.gl.joinmc.link:12345" {
 		t.Errorf("playit: %q", got)
+	}
+}
+
+// Apps on the mini PC's own network are reached at the mini PC's address, on
+// the port they open themselves.
+func TestHostNetworkPorts(t *testing.T) {
+	dir := t.TempDir()
+	compose := "services:\n  hub:\n    image: x\n    network_mode: host\n  worker:\n    image: y\n    network_mode: host\n"
+	req := CustomRequest{Name: "Hub", Compose: compose, Page: CustomPage{Kind: "fixed", Port: 8000}}
+	if err := writeCustomRecipe(dir, "hub", req); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := readCustom(dir)
+	plan, err := loadCompose(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := plan.ports(buildInput{AppID: "hub", Port: 8000, Custom: &cfg.Custom})
+	if len(ports) != 1 || !ports[0].HostNet || !ports[0].Page || ports[0].Host != 8000 || ports[0].Service != "hub" {
+		t.Fatalf("ports = %+v", ports)
+	}
+	if !plan.usesHostNet() {
+		t.Fatal("host network not seen")
+	}
+	a := &App{ID: "hub", Name: "Hub", Port: 8000}
+	got := (&Manager{}).reach(a, ports, nil)
+	if got[0].Home != net.JoinHostPort(hostIP(), "8000") {
+		t.Fatalf("home = %q", got[0].Home)
 	}
 }

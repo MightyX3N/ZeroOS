@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -74,16 +73,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	attention := []map[string]string{}
 	for _, a := range s.visibleApps(u) {
 		da := deskApp{ID: a.ID, StoreID: a.StoreID, Name: a.Name, State: a.State, Problem: a.Problem, Perms: s.Auth.AppPermsFor(u, a.ID), Shared: shared[a.ID] || a.NetOf() != apps.NetHome, NoGUI: a.NoGUI, Net: a.NetOf()}
-		if n := s.Apps.Network(a); n.Address.Home != "" {
-			da.Address = strings.TrimPrefix(strings.TrimPrefix(n.Address.Home, "http://"), "https://")
-		} else {
-			for _, p := range n.Ports {
-				if p.Home != "" {
-					da.Address = p.Home
-					break
-				}
-			}
-		}
+		da.Address = s.Apps.Network(a).HomeAddress()
 		if up := s.Apps.UpdateFor(a); up != nil && s.Auth.CanApp(u, a.ID, "app.update") {
 			da.Update = up.To
 			if up.Build {
@@ -320,14 +310,8 @@ func (s *Server) appOpen(w http.ResponseWriter, r *http.Request) {
 	s.Apps.CheckScheme(a)
 	url := n.Address.Home
 	if url == "" {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(r.Host); err == nil {
-			host = h
-		}
-		if strings.Contains(host, ":") {
-			host = "[" + host + "]"
-		}
-		url = fmt.Sprintf("%s://%s:%d%s", a.Scheme(), host, a.Port, a.URLSuffix)
+		// no page among its ports: the port ZeroOS knows its page by, on the mini PC's own address
+		url = fmt.Sprintf("%s://%s:%d%s", a.Scheme(), n.HostIP, a.Port, a.URLSuffix)
 	}
 	// A page opened over https can't show a plain http app inside a window, and
 	// an app with a certificate of its own has to be let through by the browser first.
@@ -592,6 +576,25 @@ func (s *Server) appCheck(w http.ResponseWriter, r *http.Request) {
 	s.Apps.CheckBuild(id)
 	a, _ := s.Apps.Get(id)
 	ok(w, map[string]any{"update": s.Apps.UpdateFor(a)})
+}
+
+// appsCheck asks right now whether the store has newer versions and whether
+// newer builds of what the apps run can be downloaded, for the apps you may update.
+func (s *Server) appsCheck(w http.ResponseWriter, r *http.Request) {
+	u := userOf(r)
+	_ = s.Cat.Sync()
+	list, _ := s.Apps.List()
+	n := 0
+	for _, a := range list {
+		if !s.Auth.CanApp(u, a.ID, "app.update") {
+			continue
+		}
+		s.Apps.CheckBuild(a.ID)
+		if s.Apps.UpdateFor(a) != nil {
+			n++
+		}
+	}
+	ok(w, map[string]int{"updates": n})
 }
 
 // --- your own apps, from a compose file -----------------------------------
